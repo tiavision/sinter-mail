@@ -220,7 +220,8 @@ alone, the light layout. The `<body>`'s own non-colour properties keep their lig
 Emails also keep a dark background as a gradient of one colour (`background: linear-gradient(#202124, #202124)`,
 which clients that invert colours leave alone). In the `background` shorthand, a gradient of one opaque colour as
 its only layer, with nothing that keeps it from covering the box (a size, a position, `no-repeat`), is kept as its
-colour; a gradient in `background-image` is not.
+colour; a gradient in `background-image` is not, and a `background-size` or `background-repeat` written apart
+from the shorthand is not seen.
 
 ## Quoted history and signatures
 

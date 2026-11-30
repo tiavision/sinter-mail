@@ -175,17 +175,18 @@ test('a dark style from an API: unset with \'\', held to what the table allows, 
   const tree = {
     type: 'body', style: {}, images: { origins: [] }, children: [
       { ...el('p', {}, { display: 'none' }, ['shown dark only']), dark: { display: '' } },
-      { ...el('div', { id: 'h' }, { color: 'red' }, ['hostile']), dark: { position: 'fixed', 'z-index': '9', top: '0', 'background-color': 'url(http://x/)', 'background-image': 'url(http://x/)', width: '2px', __proto__: { color: 'blue' } } },
+      { ...el('div', { id: 'h' }, { color: 'red' }, ['hostile']), dark: { position: 'fixed', 'z-index': '9', top: '0', 'background-color': 'url(http://x/)', 'background-image': 'url(http://x/)', width: '2px', proto: { color: 'blue' } } },
       ...['str', 5, true, null, []].map((dark, i) => ({ ...el('span', {}, {}, [`bad ${i}`]), dark })),
     ],
   };
-  message = JSON.stringify(tree);
+  // an own `__proto__` key, as JSON.parse makes one
+  message = JSON.stringify(tree).replace('"proto":', '"__proto__":');
   const p = await browser.newPage({ colorScheme: 'dark' });
   const errors: string[] = [];
   p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(url);
   await p.evaluate(() => { document.documentElement.style.colorScheme = 'light dark'; });
-  message = JSON.stringify({ ...tree, children: [...tree.children, el('p', {}, {}, ['again'])] });
+  message = JSON.stringify({ ...tree, children: [...tree.children, el('p', {}, {}, ['again'])] }).replace('"proto":', '"__proto__":');
   await p.click('#again');
   await expect.poll(() => p.evaluate(() => document.querySelector('#b .mail-box')?.textContent ?? '')).toContain('again');
   const r = await p.evaluate(() => ({

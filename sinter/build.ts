@@ -171,7 +171,7 @@ export function build(b: Body, into: Document = document, shownIn: Scheme | (() 
   scheme = shownIn;
   metDark = false;
   const f: DocumentFragment & { dark?: boolean } = into.createDocumentFragment();
-  try { flow(b, f); } finally { byText = new Map(); }
+  try { flow(b, f); } finally { byText = new Map(); scheme = 'light'; }
   if (metDark) f.dark = true;
   return f;
 }

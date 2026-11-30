@@ -47,6 +47,8 @@ export class MailView extends MailViewComponent {
   #build(b: Body | null) {
     const box = this.root.firstElementChild!;
     box.replaceChildren();
+    this.#scheme = null;
+    this.#watch(false);
     let asked: Scheme | null = null;
     const f = b ? build(b, document, () => (asked = this.#shown())) : null;
     this.#scheme = f?.dark ? asked ?? this.#shown() : null;
