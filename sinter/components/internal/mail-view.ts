@@ -5,46 +5,61 @@
 // An email whose dark rules change more than colours (a logo swapped, a row hidden: its elements' `dark` styles) is
 // built for the scheme the root is shown in, read from the root itself (a probe coloured light-dark(black, white): the
 // page's scheme, or the one an app or mail.css gives the body), and built again when the system's scheme changes.
+// The scheme is read only for such an email, at its first dark style, once the body before is gone (reading a computed
+// style restyles what is in the box).
 import { build } from '../../build.js';
 import type { Body } from '../../sinter.types.js';
 import { MailViewComponent } from './mail-view.html';
 
 const DARK = '(prefers-color-scheme: dark)';
+type Scheme = 'light' | 'dark';
 
 export class MailView extends MailViewComponent {
   #of: Body | null | undefined = undefined;
-  #scheme: 'light' | 'dark' = 'light';
-  /** the system's scheme, watched while the body shown has dark styles */
+  /** the scheme the body shown was built for, when it has dark styles; else null */
+  #scheme: Scheme | null = null;
+  /** the system's scheme, watched while the body shown has dark styles and the element is in the page */
   #query: MediaQueryList | null = null;
-  #change = () => this.#build(this.#of ?? null, true);
+  #change = () => this.#again();
 
-  connected() { this.#render(); }
+  connected() {
+    if (this.#of === undefined) this.#render();
+    else this.#again();
+  }
   propsChanged() { this.#render(); }
-  disconnected() { this.#watch(false); this.#of = undefined; }
+  disconnected() { this.#watch(false); }
 
   #render() {
     const b = this.props.body ?? null;
     if (b === this.#of) return;
     this.#of = b;
-    this.#build(b, false);
+    this.#build(b);
   }
 
-  /** the body into the root's <div class="mail-box"> (mail-view.html), which clips it; `again`: only if the scheme changed */
-  #build(b: Body | null, again: boolean) {
+  /** the body built again if the scheme it was built for is no longer the root's */
+  #again() {
+    if (this.#scheme === null) return;
+    if (this.#shown() !== this.#scheme) this.#build(this.#of ?? null);
+    else this.#watch(true);
+  }
+
+  /** the body into the root's <div class="mail-box"> (mail-view.html), which clips it */
+  #build(b: Body | null) {
     const box = this.root.firstElementChild!;
-    if (!b) { this.#watch(false); box.replaceChildren(); return; }
-    const scheme = this.#shown();
-    if (again && scheme === this.#scheme) return;
-    this.#scheme = scheme;
-    const f = build(b, document, scheme);
-    this.#watch(!!f.dark);
-    box.replaceChildren(f);
+    box.replaceChildren();
+    let asked: Scheme | null = null;
+    const f = b ? build(b, document, () => (asked = this.#shown())) : null;
+    this.#scheme = f?.dark ? asked ?? this.#shown() : null;
+    this.#watch(this.#scheme !== null);
+    if (f) box.replaceChildren(f);
   }
 
   /** the colour scheme the root is shown in */
-  #shown(): 'light' | 'dark' {
+  #shown(): Scheme {
     const probe = document.createElement('span');
     probe.style.setProperty('color', 'light-dark(rgb(0, 0, 0), rgb(255, 255, 255))');
+    // (forced colours would replace the colour with the system's)
+    probe.style.setProperty('forced-color-adjust', 'none');
     probe.hidden = true;
     this.root.appendChild(probe);
     const dark = getComputedStyle(probe).color === 'rgb(255, 255, 255)';

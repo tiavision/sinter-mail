@@ -10,22 +10,31 @@ import type { Body, Element as El, Node as TreeNode, Style, Tag } from './sinter
 
 const has = Object.prototype.hasOwnProperty;
 
-/** in the current build: whether it is for the dark scheme, and whether an element it met has a dark style */
-let darkBuild = false, metDark = false;
+type Scheme = 'light' | 'dark';
+/**
+ * In the current build: its scheme, or what tells it (asked once, at the first element with a dark style, so a body
+ * without one asks nothing), and whether an element it met has a dark style.
+ */
+let scheme: Scheme | (() => Scheme) = 'light', metDark = false;
 /** each element's style and dark style laid over it, by both objects (the tree shares them) */
 const merged = new WeakMap<object, WeakMap<object, Style>>();
 /** the style `n` is shown with in the current build's scheme: its `dark` laid over its style in a dark build */
 function styleOf(n: El): Style {
   const d = n.dark;
-  if (!d) return n.style;
+  // (a tree from JSON may hold anything here: what is not an object is no dark style)
+  if (!d || typeof d !== 'object') return n.style;
   metDark = true;
-  if (!darkBuild) return n.style;
+  if (typeof scheme === 'function') scheme = scheme();
+  if (scheme !== 'dark') return n.style;
   let m = merged.get(n.style);
   if (!m) merged.set(n.style, (m = new WeakMap()));
   let s = m.get(d);
   if (!s) {
-    s = { ...n.style };
-    for (const p in d) { const v = d[p as keyof Style]; if (v) s[p as keyof Style] = v; else delete s[p as keyof Style]; }
+    s = {};
+    const st = n.style as Record<string, unknown>, dk = d as Record<string, unknown>;
+    // the style's properties the dark style leaves alone, then the dark style's set ones ('' unsets)
+    for (const p in st) if (!has.call(dk, p)) s[p as keyof Style] = st[p] as string;
+    for (const p in dk) { const v = dk[p]; if (v) s[p as keyof Style] = v as string; }
     m.set(d, s);
   }
   return s;
@@ -131,12 +140,12 @@ function node(n: El, parent: Node): void {
 function table(n: El, e: HTMLElement): void {
   for (const s of n.children) {
     if (s.type !== 'element') continue;
-    if (shown(s) && s.tag === 'caption') { const c = open(s, 'caption'); flow(s, c); e.appendChild(c); }
+    if (s.tag === 'caption' && shown(s)) { const c = open(s, 'caption'); flow(s, c); e.appendChild(c); }
     else if (s.tag === 'colgroup') {
       const g = open(s, 'colgroup');
       for (const k of s.children) if (k.type === 'element') g.appendChild(open(k, 'col'));
       e.appendChild(g);
-    } else if (shown(s)) {
+    } else if (s.tag !== 'caption' && shown(s)) {
       const sec = open(s, s.tag === 'thead' || s.tag === 'tfoot' ? s.tag : 'tbody');
       for (const r of s.children) {
         if (!shown(r)) continue;
@@ -150,15 +159,16 @@ function table(n: El, e: HTMLElement): void {
 }
 
 /**
- * The children of `b` as a fragment, of `into` (the page's document by default), for `scheme`: in `'dark'`, each
- * element's `dark` style laid over its style (what is hidden there is not built). `dark`: whether any element met has
- * a dark style, so the fragment would differ in the other scheme.
+ * The children of `b` as a fragment, of `into` (the page's document by default), for `shownIn`, the scheme or a function
+ * that tells it (called at the first element with a dark style, if any): in `'dark'`, each element's `dark` style laid
+ * over its style (what is hidden there is not built). `dark`: whether any element met has a dark style, so the fragment
+ * would differ in the other scheme.
  */
-export function build(b: Body, into: Document = document, scheme: 'light' | 'dark' = 'light'): DocumentFragment & { dark?: boolean } {
+export function build(b: Body, into: Document = document, shownIn: Scheme | (() => Scheme) = 'light'): DocumentFragment & { dark?: boolean } {
   doc = into;
   protos = protosOf.get(into) ?? new WeakMap();
   protosOf.set(into, protos);
-  darkBuild = scheme === 'dark';
+  scheme = shownIn;
   metDark = false;
   const f: DocumentFragment & { dark?: boolean } = into.createDocumentFragment();
   try { flow(b, f); } finally { byText = new Map(); }

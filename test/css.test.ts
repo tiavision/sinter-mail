@@ -174,12 +174,24 @@ describe('values', () => {
     expect(ex('background', 'red, url(x.png)')).toBeNull();
     // a gradient of one colour (kept by clients that invert colours) paints as that colour
     expect(ex('background', 'linear-gradient(#202124, #202124)')).toEqual({ 'background-color': '#202124' });
-    expect(ex('background', 'linear-gradient(to bottom, #222 0%, #222 100%) no-repeat')).toEqual({ 'background-color': '#222' });
+    expect(ex('background', 'linear-gradient(to bottom, #222 0%, #222 100%)')).toEqual({ 'background-color': '#222' });
     expect(ex('background', '-webkit-linear-gradient(90deg, red, red)')).toEqual({ 'background-color': 'red' });
     expect(ex('background', '#fff linear-gradient(#000, #000)')).toEqual({ 'background-color': '#000' });
     expect(ex('background', 'linear-gradient(#000, #fff)')).toEqual({ 'background-color': 'transparent' });
     expect(ex('background', 'radial-gradient(#000, #000)')).toEqual({ 'background-color': 'transparent' });
     expect(ex('background', 'linear-gradient(#000, #000), url(x.png)')).toEqual({ 'background-color': 'transparent' });
+    expect(ex('background', 'linear-gradient(to top left, #000, #000 50%, 60%, #000)')).toEqual({ 'background-color': '#000' });
+    expect(ex('background', '-webkit-linear-gradient(top, #000, #000) repeat scroll')).toEqual({ 'background-color': '#000' });
+    // limited to part of the box (a size, a position, no-repeat): it does not paint as a colour; nor does a colour
+    // with alpha, the text's colour, or arguments a browser refuses
+    for (const v of ['linear-gradient(#000, #000) no-repeat bottom / 100% 1px', 'linear-gradient(currentColor, currentColor) bottom / 100% 2px no-repeat',
+      'linear-gradient(#000, #000) no-repeat', 'linear-gradient(#000, #000) center', 'linear-gradient(currentcolor, currentcolor)',
+      'linear-gradient(foo bar baz, red, red)', 'linear-gradient(red, foo, red)', 'linear-gradient(red)', 'linear-gradient(10%, red, red)', 'linear-gradient(red, red, 10%)']) {
+      expect(ex('background', v), v).toEqual({ 'background-color': 'transparent' });
+    }
+    expect(ex('background', '#fff linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1))')).toEqual({ 'background-color': '#fff' });
+    expect(ex('background', '#fff linear-gradient(transparent, transparent)')).toEqual({ 'background-color': '#fff' });
+    expect(ex('background', '#fff linear-gradient(#0008, #0008)')).toEqual({ 'background-color': '#fff' });
     expect(ex('background', 'blurple')).toBeNull();
     expect(ex('font', 'italic bold 12px/1.5 Arial, sans-serif')).toEqual({ 'font-style': 'italic', 'font-variant': 'normal', 'font-weight': 'bold', 'font-size': '12px', 'line-height': '1.5', 'font-family': '"Arial", sans-serif' });
     expect(ex('font', '14px Georgia')).toMatchObject({ 'line-height': 'normal', 'font-weight': 'normal' });

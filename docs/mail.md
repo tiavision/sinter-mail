@@ -213,10 +213,14 @@ properties as `dark` (`{ display: 'none' }`, `''` for one the dark scheme leaves
 shown in (the page's, or what the app or `.mail-light` sets around it) and builds the body for it, `dark` laid over
 `style` when dark; what that scheme hides is not built, so its images are not requested. It builds the body again
 when the system's scheme changes (`prefers-color-scheme`); an app that switches its own theme without the system
-renders the body again (a new body object) to follow. The template rendering (a body known at build time, or a
-fill) shows `style` alone, the light layout. Emails also keep a dark background as a gradient of one colour
-(`background: linear-gradient(#202124, #202124)`, which clients that invert colours leave alone): that is kept
-as its colour.
+renders the body again (a new body object) to follow. Building again replaces the body's elements, so a selection in
+it or an opened `<details>` is not kept. The template rendering (a body known at build time, or a fill) shows `style`
+alone, the light layout. The `<body>`'s own non-colour properties keep their light values (`Body` has no `dark`).
+
+Emails also keep a dark background as a gradient of one colour (`background: linear-gradient(#202124, #202124)`,
+which clients that invert colours leave alone). In the `background` shorthand, a gradient of one opaque colour as
+its only layer, with nothing that keeps it from covering the box (a size, a position, `no-repeat`), is kept as its
+colour; a gradient in `background-image` is not.
 
 ## Quoted history and signatures
 

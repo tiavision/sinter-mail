@@ -131,7 +131,7 @@ docs/                     the guide and the proposals
 npm ci
 npx sinter check          # the fixture pages: compiled, type-checked, the library's rules
 npm run typecheck
-npm test                  # vitest: 773 tests, Chromium included
+npm test                  # vitest: 830 tests, Chromium included
 ```
 
 | Test | What it covers |
@@ -154,6 +154,7 @@ npm test                  # vitest: 773 tests, Chromium included
 | `test/mime-crypto-hardening.test.ts` | the crypto layer's hardening: cleartext blocks read differently, one-pass signatures under the blocking rule, withdrawn steps, digests per call, `reply` |
 | `test/mime-corpus.test.ts` | the corpus loads and is well-formed; the generators are deterministic |
 | `test/mime-app.test.ts` | `fixtures/mime.html` built as an app builds it: the message folded at build time; with the package lazy, the reader a chunk of its own and `mail.bytes` without it |
+| `test/view.browser.test.ts` | `<mail-body>`'s script rendering against its templates in Chromium (the same DOM for the corpus and a hostile tree), and its colour schemes: dark styles applied where the root is shown dark, built again when the system's scheme changes |
 | `test/browser.test.ts` | Chromium under `script-src 'self'; style-src 'self'; require-trusted-types-for 'script'`: no violation, the styles applied; the CSP a folded email needs; render time and size |
 
 ### The MIME corpus

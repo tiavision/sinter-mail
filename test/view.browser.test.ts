@@ -154,7 +154,46 @@ test('an email whose dark rules swap a logo: <mail-view> builds it for the schem
   await p.evaluate(() => { document.getElementById('b')!.style.colorScheme = 'light'; });
   await again();
   await expect.poll(() => shown('b')).toEqual({ logos: ['dark logo'], rows: 2 });
+  // taken out of the page and put back: nothing built again while the scheme is the same; again once it is not
+  await p.evaluate(() => { document.getElementById('b')!.style.colorScheme = ''; });
+  await again();
+  await expect.poll(() => shown('b')).toEqual({ logos: ['white logo'], rows: 1 });
+  const out = () => p.evaluate(() => { const b = document.getElementById('b')!; (window as never as { __b: Element; __img: Element }).__b = b; (window as never as { __img: Element }).__img = b.querySelector('img')!; b.remove(); });
+  const back = () => p.evaluate(() => { const w = window as never as { __b: Element; __img: Element }; document.querySelector('main')!.appendChild(w.__b); return w.__b.querySelector('img') === w.__img; });
+  await out();
+  expect(await back()).toBe(true);
+  await out();
+  await p.emulateMedia({ colorScheme: 'light' });
+  await back();
+  await expect.poll(() => shown('b')).toEqual({ logos: ['dark logo'], rows: 2 });
   expect(requested).toContain('/white.png');
+  expect(errors).toEqual([]);
+  await p.close();
+});
+
+test('a dark style from an API: unset with \'\', held to what the table allows, and ignored when it is not an object', async () => {
+  const tree = {
+    type: 'body', style: {}, images: { origins: [] }, children: [
+      { ...el('p', {}, { display: 'none' }, ['shown dark only']), dark: { display: '' } },
+      { ...el('div', { id: 'h' }, { color: 'red' }, ['hostile']), dark: { position: 'fixed', 'z-index': '9', top: '0', 'background-color': 'url(http://x/)', 'background-image': 'url(http://x/)', width: '2px', __proto__: { color: 'blue' } } },
+      ...['str', 5, true, null, []].map((dark, i) => ({ ...el('span', {}, {}, [`bad ${i}`]), dark })),
+    ],
+  };
+  message = JSON.stringify(tree);
+  const p = await browser.newPage({ colorScheme: 'dark' });
+  const errors: string[] = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(url);
+  await p.evaluate(() => { document.documentElement.style.colorScheme = 'light dark'; });
+  message = JSON.stringify({ ...tree, children: [...tree.children, el('p', {}, {}, ['again'])] });
+  await p.click('#again');
+  await expect.poll(() => p.evaluate(() => document.querySelector('#b .mail-box')?.textContent ?? '')).toContain('again');
+  const r = await p.evaluate(() => ({
+    text: document.querySelector('#b .mail-box')!.textContent,
+    hostile: document.querySelector('#b [id="mail-h"]')!.getAttribute('style'),
+  }));
+  expect(r.text).toBe('shown dark onlyhostilebad 0bad 1bad 2bad 3bad 4again');
+  expect(r.hostile).toBe('color: red; width: 2px;');
   expect(errors).toEqual([]);
   await p.close();
 });
