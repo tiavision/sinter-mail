@@ -8,8 +8,8 @@
 // The colour scheme is the one thing an email's styles may change with that the app's page still decides:
 // `prefers-color-scheme` is evaluated for both schemes, and an element whose colours differ between them
 // gets `light-dark(<light>, <dark>)`, which the browser resolves by the colour scheme the element is shown in
-// (the page's, unless the app gives the email another). Anything else a dark rule changes keeps its light
-// value: light-dark() takes colours only.
+// (the page's, unless the app gives the email another). Anything else a dark rule changes (`display`, sizes)
+// takes the value of the `scheme` option's cascade, decided here as `media` is: light-dark() takes colours only.
 //
 // Inheritance is not computed: the tree keeps the document's structure, so an inline style inherits in
 // the app as it did in the email.
@@ -32,6 +32,11 @@ export { tokenize } from './tokenize.js';
 export interface ResolveOptions {
   /** the width `@media` is evaluated at: 'wide' (800 px) or 'narrow' (375 px) */
   media: Media;
+  /**
+   * the scheme the email is shown in, for what `prefers-color-scheme` rules change besides colours (a logo
+   * swapped, a row hidden): 'light' (the default) or 'dark'. Colours follow the page either way (light-dark()).
+   */
+  scheme?: Scheme;
 }
 
 export interface Resolved {
@@ -128,6 +133,7 @@ export function resolveStyles(root: RawElement, options: ResolveOptions): Map<Ra
 /** the styles of resolveStyles(), and what the email says about colour schemes */
 export function resolve(root: RawElement, options: ResolveOptions): Resolved {
   const media = options.media;
+  const inDark = options.scheme === 'dark';
   /** the schemes a media query list matches in, within `outer` */
   const schemesOf = (list: Parameters<typeof matchMedia>[0], outer: number) =>
     outer & ((matchMedia(list, media, 'light') ? LIGHT : 0) | (matchMedia(list, media, 'dark') ? DARK : 0));
@@ -282,6 +288,8 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
     for (let i = 0; i < candidates.length; i++) if (candidates[i].schemes !== BOTH) { split = true; break; }
     if (split) {
       cascade(dark, DARK, own, candidates, h, seen);
+      // shown dark: what the dark rules change besides colours (the scheme declared stays the light cascade's)
+      if (inDark) for (let i = 0; i < values.length; i++) if (i !== SCHEME && !COLORS.has(i)) values[i] = dark[i];
       for (const [i, initial] of COLORS) {
         const l = values[i], d = dark[i];
         if (l === d || (l !== undefined && WIDE.has(l)) || (d !== undefined && WIDE.has(d))) continue;

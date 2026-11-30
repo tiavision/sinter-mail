@@ -75,6 +75,7 @@ sinter's, and the email is painted about 50 ms sooner than when the browser pars
 | `proxy` | a URL template with `{url}` once | with `images: 'proxy'`: `'/img?url={url}'`; `{url}` is the image's absolute URL, percent-encoded. A path on your site or an `https:` URL |
 | `cid` | a map, or a template with `{cid}` once | `cid:` images (inline parts of the message): `{ 'logo@acme': 'blob:…' }` (a raster `data:` URL, a `blob:` URL, a path or an `https:` URL; [from `mail.mime`](#attachments-and-inline-images-mailbytes-mailimagetype)) or `'/api/messages/42/parts?cid={cid}'`. An unresolved one is left out |
 | `media` | `'wide'` (default), `'narrow'` | the width the email's `@media` rules are evaluated at: 800 px, or 375 px for a narrow reading pane |
+| `scheme` | `'light'` (default), `'dark'` | the colour scheme the body is shown in, for what `prefers-color-scheme` rules change besides colours (a logo swapped, a row hidden); colours follow the page either way ([Colour schemes](#colour-schemes)) |
 | `dataImages` | a length, default 65536 | the largest `data:` image kept, in characters; 0 keeps none |
 | `legacyDisplay` | `true`, `false` (default) | the part has `hp-legacy-display="1"` in an encrypted payload (RFC 9788; a `mail.mime` part's `legacyDisplay`): every `div` in the body with class `header-protection-legacy-display` is left out with its content. Without the option a class drops nothing |
 | `encrypted` | `true`, `false` (default) | the body was decrypted (a `mail.mime` part's `protection.encrypted`): remote images are blocked whatever `images` says (no request a decrypted body makes on its own), `images.origins` still listed. `cid:` and `data:` images are unaffected |
@@ -206,8 +207,13 @@ root. [`mail.css`](#mailcss) gives `.mail-light` a light canvas, or write your o
 .mail-light :where(a) { color: LinkText; }
 ```
 
-A dark rule's other properties (a light logo hidden, a dark one shown) keep their light values:
-`light-dark()` takes colours only.
+A dark rule's other properties (a dark logo hidden and a white one shown, a light spacer row hidden) cannot follow
+the page: `light-dark()` takes colours only. They are decided at parse time for the `scheme` option, as `@media`
+widths are for `media`: `'light'` (the default) keeps their light values, `'dark'` takes the dark rules'. Pass
+the scheme the body is shown in (the page's, `matchMedia('(prefers-color-scheme: dark)')` where it follows the
+system) and parse again when it changes; for an email without dark rules the option changes nothing. Emails
+also keep a dark background as a gradient of one colour (`background: linear-gradient(#202124, #202124)`, which
+clients that invert colours leave alone): that is kept as its colour.
 
 ## Quoted history and signatures
 
@@ -1041,7 +1047,7 @@ What `mail.mime` guarantees, whatever the message:
 - Only the email's own styles and the browser's: no `:hover`, no animation, no web fonts, no background
   images.
 - `@media` is decided at parse time, for one width (`media`), not as the reader resizes: parse again with
-  the other `media` to switch, when [`<mail-width>`](#the-readers-width-mail-width) says so. Only the colour scheme follows the page, and only for colours (`light-dark()`).
+  the other `media` to switch, when [`<mail-width>`](#the-readers-width-mail-width) says so. Only the colour scheme follows the page, and only for colours (`light-dark()`); what dark rules change besides colours is decided for `scheme`.
 - Quirks mode is not followed: class names match case-sensitively and unitless lengths are dropped.
 - The parser's size: about 40 kB gzip with the cascade. The HTML parser is about 17.5 kB of it, nearly half of
   that the HTML standard's entity table, and the cascade about 19 kB. A server that sends the tree ships

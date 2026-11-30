@@ -132,6 +132,12 @@ export interface ParseOptions {
   cid?: Record<string, string> | string;
   /** the width `@media` rules are evaluated at: `'wide'` (the default, 800 px) or `'narrow'` (375 px) */
   media?: 'wide' | 'narrow';
+  /**
+   * the colour scheme the body is shown in, for what an email's `prefers-color-scheme` rules change besides
+   * colours (a dark logo swapped for a light one, a row hidden): `'light'` (the default) or `'dark'`. Colours
+   * follow the page whatever this says (`light-dark()`); parse again when the scheme changes.
+   */
+  scheme?: 'light' | 'dark';
   /** the largest `data:` image kept, in characters of its URL (default 65536; 0 keeps none) */
   dataImages?: number;
   /**

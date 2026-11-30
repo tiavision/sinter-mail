@@ -588,9 +588,48 @@ const IMAGE_FUNCTIONS = new Set([
 ]);
 
 /**
+ * The one colour of a linear gradient whose stops are all that colour (`linear-gradient(#222, #222)`), or null.
+ * Emails write it to keep a background in clients that invert colours (Outlook's dark mode leaves images alone), so
+ * it paints exactly as a background colour would.
+ */
+function solidGradient(x: CV): string | null {
+  if (x.t !== 'func') return null;
+  const name = x.name.toLowerCase();
+  if (name !== 'linear-gradient' && name !== '-webkit-linear-gradient' && name !== 'repeating-linear-gradient' && name !== '-webkit-repeating-linear-gradient') return null;
+  const parts: CV[][] = [[]];
+  for (const a of x.args) {
+    if (a.t === 'ws') continue;
+    if (a.t === ',') parts.push([]);
+    else parts[parts.length - 1].push(a);
+  }
+  let c: string | null = null;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.length === 0) return null;
+    const colors = part.map(color);
+    const found = colors.filter((v) => v !== null);
+    // the direction (an angle, `to bottom`) before the stops, and transition hints (a position alone) between them
+    if (found.length === 0) {
+      if (i === 0 || part.length === 1) continue;
+      return null;
+    }
+    // a stop: one colour and up to two positions
+    if (found.length !== 1 || part.length > 3) return null;
+    if (c !== null && found[0] !== c) return null;
+    c = found[0];
+    for (let j = 0; j < part.length; j++) {
+      const p = part[j];
+      if (colors[j] === null && !((p.t === 'number' && p.n === 0) || p.t === 'percentage' || (p.t === 'dimension' && p.unit.toLowerCase() in UNITS))) return null;
+    }
+  }
+  return c;
+}
+
+/**
  * `background`: only its colour is kept (images are not, in version 1), but the whole value is checked
  * as a browser would, so an invalid `background` does not reset the colour. A valid one without a
- * colour sets it to its initial value, `transparent`.
+ * colour sets it to its initial value, `transparent`. A gradient of one colour (solidGradient) as its one layer
+ * paints over the colour, and is kept as the colour instead.
  */
 function background(items: CV[]): Assignment[] | null {
   const xs = items.filter((x) => x.t !== 'ws');
@@ -600,13 +639,17 @@ function background(items: CV[]): Assignment[] | null {
     else layers[layers.length - 1].push(x);
   }
   let c: string | null = null;
+  let solid: string | null = null;
   for (let l = 0; l < layers.length; l++) {
     const layer = layers[l];
     if (layer.length === 0) return null;
     for (const x of layer) {
       const k = kw(x);
       if (k !== null && BG_KEYWORDS.has(k)) continue;
-      if (x.t === 'url' || (x.t === 'func' && IMAGE_FUNCTIONS.has(x.name.toLowerCase()))) continue;
+      if (x.t === 'url' || (x.t === 'func' && IMAGE_FUNCTIONS.has(x.name.toLowerCase()))) {
+        if (layers.length === 1) solid = solidGradient(x);
+        continue;
+      }
       if (x.t === 'delim' && x.v === '/') continue;
       // positions and sizes (a position may be negative)
       if ((x.t === 'number' && x.n === 0) || x.t === 'percentage' || (x.t === 'dimension' && x.unit.toLowerCase() in UNITS)) continue;
@@ -616,7 +659,7 @@ function background(items: CV[]): Assignment[] | null {
       return null;
     }
   }
-  return [['background-color', c ?? 'transparent']];
+  return [['background-color', solid ?? c ?? 'transparent']];
 }
 
 /** `list-style`: type || position || image; `none` sets whichever of type and image is not given */

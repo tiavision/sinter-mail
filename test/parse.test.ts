@@ -364,6 +364,17 @@ describe('colour schemes', () => {
     expect(b.style).toMatchObject({ 'background-color': 'light-dark(#f4f4f4, #000)', color: 'light-dark(#111, #ddd)' });
     expect(first(b, 'div').style['background-color']).toBe('light-dark(#fff, #1c1c1c)');
   });
+  test('scheme: a logo swapped by dark rules shows the one for the scheme; each scheme its own tree', () => {
+    const html = `<style>.white { display: none } @media (prefers-color-scheme: dark) { .dark { display: none !important } .white { display: inline !important } }</style>
+      <p><img class="dark" alt="dark" src="https://example.com/dark.png"><img class="white" alt="white" src="https://example.com/white.png"></p>`;
+    const shown = (b: Body) => els(b).filter((e) => e.tag === 'img' && e.style.display !== 'none').map((e) => e.attrs.alt);
+    const light = parse(html, { images: 'allow' }), dark = parse(html, { images: 'allow', scheme: 'dark' });
+    expect(shown(light)).toEqual(['dark']);
+    expect(shown(dark)).toEqual(['white']);
+    expect(parse(html, { images: 'allow', scheme: 'light' })).toBe(light);
+    expect(parse(html, { images: 'allow', scheme: 'dark' })).toBe(dark);
+    expect(() => parse(html, { scheme: 'dim' as never })).toThrow(/`scheme` is 'light' or 'dark'/);
+  });
 });
 
 describe('repeated styles', () => {
