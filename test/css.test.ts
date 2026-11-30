@@ -11,9 +11,9 @@ import { reference } from './reference.js';
 import type { Style } from '../sinter/sinter.types.js';
 
 /** the resolved styles of a document, by element id */
-function styles(html: string, media: 'wide' | 'narrow' = 'wide', scheme: 'light' | 'dark' = 'light'): Record<string, Style> {
+function styles(html: string, media: 'wide' | 'narrow' = 'wide'): Record<string, Style> {
   const root = reference(html);
-  const map = resolveStyles(root, { media, scheme });
+  const map = resolveStyles(root, { media });
   const out: Record<string, Style> = {};
   const walk = (el: RawElement) => {
     const id = attr(el, 'id');
@@ -319,18 +319,30 @@ describe('colour schemes', () => {
     expect(s.x['border-left-width']).toBeUndefined();
     expect(s.y).toMatchObject({ 'text-decoration': 'underline light-dark(#00f, #9cf)' });
   });
-  test('shown dark (`scheme: \'dark\'`): what dark rules change besides colours takes their value, colours stay light-dark()', () => {
-    const html = `<style>.on-dark { display: none } @media (prefers-color-scheme: dark) { .on-light, .spacer { display: none !important } .on-dark { display: block !important }
-      .card { background: linear-gradient(#202124, #202124) !important } p { width: 20px } }</style>
+  test('what dark rules change besides colours: darkStyles, those properties only; colours stay light-dark()', () => {
+    const html = `<style>.on-dark { display: none } .w { width: 10px } @media (prefers-color-scheme: dark) { .on-light, .spacer { display: none !important } .on-dark { display: block !important }
+      .card { background: linear-gradient(#202124, #202124) !important } p { width: 20px } .w { width: 20px } }</style>
       <img id=l class=on-light src=x.png style="background-color: #f8f8f8"><span id=d class=on-dark style="display: none"><img src=y.png></span>
-      <table id=c class=card style="background-color: #fefefe"><tr id=s class=spacer style="background-color: #fefefe"><td>&nbsp;</td></tr></table><p id=p style="width: 10px; color: #000">a</p>`;
-    const light = styles(html), dark = styles(html, 'wide', 'dark');
-    const byId = (id: string) => dark[id];
-    expect([light.l.display, light.d.display, light.s.display, light.p.width]).toEqual([undefined, 'none', undefined, '10px']);
-    expect([byId('l').display, byId('d').display, byId('s').display, byId('p').width]).toEqual(['none', 'block', 'none', '10px']);
-    // colours as in light: light-dark(), whichever scheme the tree was made for
-    expect(byId('c')['background-color']).toBe('light-dark(#fefefe, #202124)');
-    expect(byId('c')['background-color']).toBe(light.c['background-color']);
+      <table id=c class=card style="background-color: #fefefe"><tr id=s class=spacer style="background-color: #fefefe"><td>&nbsp;</td></tr></table>
+      <p id=p style="width: 10px; color: #000">a</p><div id=w class=w>b</div>`;
+    const root = reference(html);
+    const { styles: light, darkStyles } = resolve(root, { media: 'wide' });
+    const byId = (m: Map<RawElement, Style>) => Object.fromEntries([...m].map(([e, v]) => [attr(e, 'id'), v]));
+    const l = byId(light), d = byId(darkStyles);
+    expect([l.l.display, l.d.display, l.s.display, l.p.width]).toEqual([undefined, 'none', undefined, '10px']);
+    // the inline width of #p wins in both schemes: nothing to switch
+    expect(d).toEqual({ l: { display: 'none' }, d: { display: 'block' }, s: { display: 'none' }, w: { width: '20px' } });
+    // colours: light-dark() in the style, never in darkStyles
+    expect(l.c['background-color']).toBe('light-dark(#fefefe, #202124)');
+  });
+  test('darkStyles: a property the dark scheme leaves unset is \'\'; shared styles keep their dark style', () => {
+    const html = `<style>@media (prefers-color-scheme: light) { .x { display: none } }</style>
+      <p id=a class=x>a</p><p id=b class=x>b</p>`;
+    const { darkStyles } = resolve(reference(html), { media: 'wide' });
+    const all = [...darkStyles.values()];
+    expect(all.length).toBe(2);
+    for (const v of all) expect(v).toEqual({ display: '' });
+    expect(all[0]).toBe(all[1]);
   });
   test('<style media>, a rule for light only, nesting', () => {
     expect(one(`<style media="(prefers-color-scheme: dark)">p { color: white }</style><p id=x>`)).toEqual({ color: 'light-dark(currentcolor, white)' });

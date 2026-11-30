@@ -81,6 +81,14 @@ export interface Element {
    * Thunderbird, Outlook, Yahoo, Proton). Rendered as the classes `mail-quote` and `mail-signature`.
    */
   part?: 'quote' | 'signature';
+  /**
+   * what the element's style is where it is shown in the dark scheme, when the email's `prefers-color-scheme: dark`
+   * rules change more than its colours (which are `light-dark()` in `style`): those properties only, `''` for one the
+   * dark scheme leaves unset. A logo swapped (`{ display: 'none' }` on the dark one, `{ display: 'block' }` on the
+   * white one), a light spacer row hidden. `<mail-body>`'s script applies it where its root is shown dark; the
+   * template rendering (a body known at build time, or the `link` and `image` slots filled) shows `style` alone.
+   */
+  dark?: Style;
   children: Node[];
 }
 
@@ -132,12 +140,6 @@ export interface ParseOptions {
   cid?: Record<string, string> | string;
   /** the width `@media` rules are evaluated at: `'wide'` (the default, 800 px) or `'narrow'` (375 px) */
   media?: 'wide' | 'narrow';
-  /**
-   * the colour scheme the body is shown in, for what an email's `prefers-color-scheme` rules change besides
-   * colours (a dark logo swapped for a light one, a row hidden): `'light'` (the default) or `'dark'`. Colours
-   * follow the page whatever this says (`light-dark()`); parse again when the scheme changes.
-   */
-  scheme?: 'light' | 'dark';
   /** the largest `data:` image kept, in characters of its URL (default 65536; 0 keeps none) */
   dataImages?: number;
   /**

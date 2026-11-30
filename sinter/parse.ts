@@ -30,7 +30,7 @@ export function parse(html: string | null | undefined, options?: ParseOptions): 
  */
 export function parseOnce(html: string, options?: ParseOptions): Body {
   const o = optionsOf(options);
-  return frozen(build(html, { images: o.images, proxy: o.proxy, cidTemplate: o.cidTemplate, cidMap: pairs(o.cidMap), media: o.media, scheme: o.scheme, dataImages: o.dataImages, legacyDisplay: o.legacyDisplay }));
+  return frozen(build(html, { images: o.images, proxy: o.proxy, cidTemplate: o.cidTemplate, cidMap: pairs(o.cidMap), media: o.media, dataImages: o.dataImages, legacyDisplay: o.legacyDisplay }));
 }
 
 /**
@@ -41,10 +41,10 @@ export function parseOnce(html: string, options?: ParseOptions): Body {
 const last = (() => {
   let h: string | undefined, p: ReturnType<typeof optionsOf> | undefined, v: Body | undefined;
   return (html: string, o: ReturnType<typeof optionsOf>): Body => {
-    if (v && html === h && p && o.images === p.images && o.proxy === p.proxy && o.cidTemplate === p.cidTemplate && o.media === p.media && o.scheme === p.scheme && o.dataImages === p.dataImages
+    if (v && html === h && p && o.images === p.images && o.proxy === p.proxy && o.cidTemplate === p.cidTemplate && o.media === p.media && o.dataImages === p.dataImages
       && o.legacyDisplay === p.legacyDisplay
       && o.cidMap.length === p.cidMap.length && o.cidMap.every((x, i) => x === p!.cidMap[i])) return v;
-    const r = parseTree(html, o.images, o.proxy, o.cidTemplate, o.cidMap, o.media, o.scheme, o.dataImages, o.legacyDisplay);
+    const r = parseTree(html, o.images, o.proxy, o.cidTemplate, o.cidMap, o.media, o.dataImages, o.legacyDisplay);
     h = html; p = o; v = r;
     return r;
   };
@@ -59,13 +59,13 @@ const parseTree = (() => {
   const MAX = 4 * 1024 * 1024;
   const cache = new Map<string, Map<string, Body>>();
   let total = 0;
-  return (html: string, images: Images, proxy: string, cidTemplate: string, cidMap: string[], media: 'wide' | 'narrow', scheme: 'light' | 'dark', dataImages: number, legacyDisplay: boolean): Body => {
-    const key = `${images}|${media}|${scheme}|${dataImages}|${legacyDisplay ? 1 : 0}|${proxy.length}:${proxy}|${cidTemplate.length}:${cidTemplate}|${cidMap.map((s) => `${s.length}:${s}`).join('')}`;
+  return (html: string, images: Images, proxy: string, cidTemplate: string, cidMap: string[], media: 'wide' | 'narrow', dataImages: number, legacyDisplay: boolean): Body => {
+    const key = `${images}|${media}|${dataImages}|${legacyDisplay ? 1 : 0}|${proxy.length}:${proxy}|${cidTemplate.length}:${cidTemplate}|${cidMap.map((s) => `${s.length}:${s}`).join('')}`;
     let of = cache.get(html);
     if (of) { cache.delete(html); cache.set(html, of); } else { cache.set(html, (of = new Map())); total += html.length; }
     let v = of.get(key);
     if (!v) {
-      of.set(key, (v = frozen(build(html, { images, proxy, cidTemplate, cidMap: pairs(cidMap), media, scheme, dataImages, legacyDisplay }))));
+      of.set(key, (v = frozen(build(html, { images, proxy, cidTemplate, cidMap: pairs(cidMap), media, dataImages, legacyDisplay }))));
       for (const [k] of cache) { if (total <= MAX || k === html) break; cache.delete(k); total -= k.length; }
     }
     return v;
@@ -100,7 +100,6 @@ interface Options {
   cidTemplate: string;
   cidMap: Map<string, string>;
   media: 'wide' | 'narrow';
-  scheme: 'light' | 'dark';
   dataImages: number;
   /** drop RFC 9788's legacy display element (legacyDisplay()) */
   legacyDisplay: boolean;
@@ -139,8 +138,6 @@ function optionsOf(options: ParseOptions | undefined) {
   }
   const media = o.media ?? 'wide';
   if (media !== 'wide' && media !== 'narrow') fail(`\`media\` is 'wide' or 'narrow', not ${JSON.stringify(media)}`);
-  const scheme = o.scheme ?? 'light';
-  if (scheme !== 'light' && scheme !== 'dark') fail(`\`scheme\` is 'light' or 'dark', not ${JSON.stringify(scheme)}`);
   const dataImages = o.dataImages ?? 65536;
   if (typeof dataImages !== 'number' || !Number.isInteger(dataImages) || dataImages < 0) fail(`\`dataImages\` is a length in characters, not ${JSON.stringify(dataImages)}`);
   const legacyDisplay = o.legacyDisplay ?? false;
@@ -156,7 +153,7 @@ function optionsOf(options: ParseOptions | undefined) {
   // `encrypted` and `consent` need no place of their own in last() or the cache key. Origins are counted either way.
   const effective: Images = encrypted && !consent ? 'block' : (images as Images);
   if (effective !== 'proxy') proxy = '';
-  return { images: effective, proxy, cidTemplate, cidMap, media: media as 'wide' | 'narrow', scheme: scheme as 'light' | 'dark', dataImages, legacyDisplay };
+  return { images: effective, proxy, cidTemplate, cidMap, media: media as 'wide' | 'narrow', dataImages, legacyDisplay };
 }
 
 const pairs = (flat: string[]) => {
@@ -213,6 +210,8 @@ interface Context {
   ids: Set<string>;
   origins: Set<string>;
   styles: Map<RawElement, Style>;
+  /** the cascade's darkStyles: per element, its other values than colours in the dark scheme */
+  darkStyles: Map<RawElement, Style>;
   /** projected(): the style kept per resolved style and tag */
   projected: Map<Style, Map<Tag, Style>>;
   /** whether an element was marked as quoted history */
@@ -226,9 +225,9 @@ interface Context {
 function build(html: string, o: Options): Body {
   const root = parseHTML(html);
   if (o.legacyDisplay) legacyDisplay(root);
-  const { styles, colorScheme, dark } = resolve(root, { media: o.media, scheme: o.scheme });
+  const { styles, colorScheme, dark, darkStyles } = resolve(root, { media: o.media });
   const body = root.children.find((n): n is RawElement => n.type === 'element' && n.tag === 'body');
-  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, projected: new Map(), quoted: false, started: new Set(), outlook: false };
+  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, darkStyles, projected: new Map(), quoted: false, started: new Set(), outlook: false };
   if (body) scan(body, cx);
   const children = body ? nodes(body, 'body', cx) : [];
   // the body's style is the root's: its text properties and its background, the <html> element's under it
@@ -448,6 +447,12 @@ function element(el: RawElement, cx: Context): Element | null {
     image(el, attrs, cx);
   }
   const out: Element = { type: 'element', tag, attrs: F(attrs), style, children: info.void ? NO_CHILDREN() : nodes(el, tag, cx) };
+  const dark = cx.darkStyles.get(el);
+  if (dark) {
+    // only what the tag binds, as its style; shared per resolved style and tag as projected() shares the style
+    const d = projected(dark, tag, cx);
+    for (const _ in d) { out.dark = d; break; }
+  }
   const part = partOf(el, tag);
   if (part) {
     out.part = part;

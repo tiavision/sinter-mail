@@ -8,8 +8,9 @@
 // The colour scheme is the one thing an email's styles may change with that the app's page still decides:
 // `prefers-color-scheme` is evaluated for both schemes, and an element whose colours differ between them
 // gets `light-dark(<light>, <dark>)`, which the browser resolves by the colour scheme the element is shown in
-// (the page's, unless the app gives the email another). Anything else a dark rule changes (`display`, sizes)
-// takes the value of the `scheme` option's cascade, decided here as `media` is: light-dark() takes colours only.
+// (the page's, unless the app gives the email another). Anything else a dark rule changes (a logo's `display`
+// swapped, a row hidden) cannot be light-dark(), which takes colours only: the style keeps the light value, and
+// `darkStyles` the dark one, for the renderer to apply where the email is shown dark.
 //
 // Inheritance is not computed: the tree keeps the document's structure, so an inline style inherits in
 // the app as it did in the email.
@@ -32,11 +33,6 @@ export { tokenize } from './tokenize.js';
 export interface ResolveOptions {
   /** the width `@media` is evaluated at: 'wide' (800 px) or 'narrow' (375 px) */
   media: Media;
-  /**
-   * the scheme the email is shown in, for what `prefers-color-scheme` rules change besides colours (a logo
-   * swapped, a row hidden): 'light' (the default) or 'dark'. Colours follow the page either way (light-dark()).
-   */
-  scheme?: Scheme;
 }
 
 export interface Resolved {
@@ -49,6 +45,11 @@ export interface Resolved {
   colorScheme: Scheme[];
   /** some element's colours change with `prefers-color-scheme`: its style has `light-dark()` */
   dark: boolean;
+  /**
+   * per element, what its style is in the dark scheme where that differs other than in colours: those properties
+   * only, with their dark value ('' where the dark scheme has none)
+   */
+  darkStyles: Map<RawElement, Style>;
 }
 
 // every tracked longhand by number: an element's values are an array, not a map, since a hostile
@@ -133,7 +134,6 @@ export function resolveStyles(root: RawElement, options: ResolveOptions): Map<Ra
 /** the styles of resolveStyles(), and what the email says about colour schemes */
 export function resolve(root: RawElement, options: ResolveOptions): Resolved {
   const media = options.media;
-  const inDark = options.scheme === 'dark';
   /** the schemes a media query list matches in, within `outer` */
   const schemesOf = (list: Parameters<typeof matchMedia>[0], outer: number) =>
     outer & ((matchMedia(list, media, 'light') ? LIGHT : 0) | (matchMedia(list, media, 'dark') ? DARK : 0));
@@ -200,6 +200,7 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
   universal.sort(byCascade);
 
   const out = new Map<RawElement, Style>();
+  const darkStyles = new Map<RawElement, Style>();
   const values: (string | undefined)[] = new Array(LONGHANDS.length);
   const dark: (string | undefined)[] = new Array(LONGHANDS.length);
   const colorScheme = new Set<string>();
@@ -274,6 +275,7 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
       const known = n.style;
       if (known !== undefined) {
         if (known) out.set(e.el, known);
+        if (n.dark) darkStyles.set(e.el, n.dark);
         continue;
       }
     }
@@ -286,10 +288,11 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
     // rules of one scheme only: the dark cascade too, and the colours that differ as light-dark()
     let split = false;
     for (let i = 0; i < candidates.length; i++) if (candidates[i].schemes !== BOTH) { split = true; break; }
+    /** the dark scheme's values, where it changes more than colours (the scheme declared stays the light cascade's) */
+    let other: (string | undefined)[] | null = null;
     if (split) {
       cascade(dark, DARK, own, candidates, h, seen);
-      // shown dark: what the dark rules change besides colours (the scheme declared stays the light cascade's)
-      if (inDark) for (let i = 0; i < values.length; i++) if (i !== SCHEME && !COLORS.has(i)) values[i] = dark[i];
+      for (let i = 0; i < values.length; i++) if (i !== SCHEME && !COLORS.has(i) && values[i] !== dark[i]) { other = dark; break; }
       for (const [i, initial] of COLORS) {
         const l = values[i], d = dark[i];
         if (l === d || (l !== undefined && WIDE.has(l)) || (d !== undefined && WIDE.has(d))) continue;
@@ -302,11 +305,24 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
       if (v !== undefined && !WIDE.has(v)) for (const n of v.split(' ')) colorScheme.add(n);
     }
     const style = finish(values, img);
-    if (at) at.style = style;
+    let darkStyle: Style | null = null;
+    if (other) {
+      // the colours as written (light-dark()), the rest the dark cascade's; kept: what differs from the style
+      const both = values.slice();
+      for (let i = 0; i < both.length; i++) if (i !== SCHEME && !COLORS.has(i)) both[i] = other[i];
+      const d = finish(both, img) ?? {};
+      const diff: Style = {};
+      let any = false;
+      for (const p in d) if (d[p as keyof Style] !== style?.[p as keyof Style]) { diff[p as keyof Style] = d[p as keyof Style]; any = true; }
+      if (style) for (const p in style) if (d[p as keyof Style] === undefined) { diff[p as keyof Style] = ''; any = true; }
+      if (any) darkStyle = diff;
+    }
+    if (at) { at.style = style; at.dark = darkStyle; }
     if (style) out.set(e.el, style);
+    if (darkStyle) darkStyles.set(e.el, darkStyle);
   }
   const schemes = (['light', 'dark'] as const).filter((s) => colorScheme.has(s));
-  return { styles: out, colorScheme: schemes, dark: anyDark };
+  return { styles: out, colorScheme: schemes, dark: anyDark, darkStyles };
 }
 
 /** an inline style's text: its declarations, compiled when first needed, and the styles computed with it */
@@ -321,9 +337,11 @@ interface Inline {
 /** a style computed for one list of matched entries (the path to it), and the longer lists that start with it */
 interface Node {
   style: Style | null | undefined;
+  /** its dark scheme's other values than colours (Resolved's darkStyles), null for none */
+  dark?: Style | null;
   next: Map<number, Node> | null;
 }
-const node = (): Node => ({ style: undefined, next: null });
+const node = (): Node => ({ style: undefined, dark: null, next: null });
 
 /** no entries: shared, never written to */
 const NO_ENTRIES: Entry[] = [];

@@ -364,16 +364,19 @@ describe('colour schemes', () => {
     expect(b.style).toMatchObject({ 'background-color': 'light-dark(#f4f4f4, #000)', color: 'light-dark(#111, #ddd)' });
     expect(first(b, 'div').style['background-color']).toBe('light-dark(#fff, #1c1c1c)');
   });
-  test('scheme: a logo swapped by dark rules shows the one for the scheme; each scheme its own tree', () => {
-    const html = `<style>.white { display: none } @media (prefers-color-scheme: dark) { .dark { display: none !important } .white { display: inline !important } }</style>
-      <p><img class="dark" alt="dark" src="https://example.com/dark.png"><img class="white" alt="white" src="https://example.com/white.png"></p>`;
-    const shown = (b: Body) => els(b).filter((e) => e.tag === 'img' && e.style.display !== 'none').map((e) => e.attrs.alt);
-    const light = parse(html, { images: 'allow' }), dark = parse(html, { images: 'allow', scheme: 'dark' });
-    expect(shown(light)).toEqual(['dark']);
-    expect(shown(dark)).toEqual(['white']);
-    expect(parse(html, { images: 'allow', scheme: 'light' })).toBe(light);
-    expect(parse(html, { images: 'allow', scheme: 'dark' })).toBe(dark);
-    expect(() => parse(html, { scheme: 'dim' as never })).toThrow(/`scheme` is 'light' or 'dark'/);
+  test('dark: a logo swapped by dark rules carries its dark display, by what its tag binds; others none', () => {
+    const html = `<style>.white { display: none } p { width: 10px } @media (prefers-color-scheme: dark) { .dark { display: none !important } .white { display: inline !important } p { width: 20px } }</style>
+      <p><img class="dark" alt="dark" src="https://example.com/dark.png"><span class="white"><img alt="white" src="https://example.com/white.png"></span></p><b class="dark">x</b>`;
+    const b = parse(html, { images: 'allow' });
+    const by = (alt: string) => els(b).find((e) => e.tag === 'img' && e.attrs.alt === alt)!;
+    expect(by('dark').dark).toEqual({ display: 'none' });
+    expect(by('dark').style.display).toBeUndefined();
+    const span = els(b).find((e) => e.tag === 'span')!;
+    expect([span.style.display, span.dark]).toEqual(['none', { display: 'inline' }]);
+    expect(by('white').dark).toBeUndefined();
+    expect(first(b, 'p').dark).toEqual({ width: '20px' });
+    expect(Object.isFrozen(span.dark)).toBe(true);
+    expect(first(b, 'b').dark).toEqual({ display: 'none' });
   });
 });
 
