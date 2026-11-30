@@ -131,7 +131,7 @@ docs/                     the guide and the proposals
 npm ci
 npx sinter check          # the fixture pages: compiled, type-checked, the library's rules
 npm run typecheck
-npm test                  # vitest: 830 tests, Chromium included
+npm test                  # vitest: 827 tests, Chromium included
 ```
 
 | Test | What it covers |
