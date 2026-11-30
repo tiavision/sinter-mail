@@ -115,3 +115,86 @@ test('the same tree gives the same DOM as <mail-body>, its anchors apart, under 
   expect(errors).toEqual([]);
   await p.close();
 });
+
+test('an email whose dark rules swap a logo: <mail-view> builds it for the scheme its root is shown in, and again when the system changes', async () => {
+  const html = `<meta name="color-scheme" content="light dark"><style>.white { display: none } .spacer { background-color: #fefefe }
+    @media (prefers-color-scheme: dark) { .dark, .spacer { display: none !important } .white { display: block !important } }</style>
+    <p><img class="dark" alt="dark logo" src="https://example.com/dark.png" width="20" height="20"><span class="white"><img alt="white logo" src="https://example.com/white.png" width="20" height="20"></span></p>
+    <table><tr class="spacer"><td>&nbsp;</td></tr><tr><td>text</td></tr></table>`;
+  message = JSON.stringify(parse(html, { images: 'allow' }));
+  const requested: string[] = [];
+  const p = await browser.newPage({ colorScheme: 'dark' });
+  await p.route('https://example.com/**', (r) => { requested.push(new URL(r.request().url()).pathname); return r.fulfill({ status: 404 }); });
+  const errors: string[] = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(url);
+  const shown = (id: string) => p.evaluate((i) => ({
+    logos: [...document.querySelectorAll(`#${i} img`)].filter((e) => getComputedStyle(e).display !== 'none' && getComputedStyle(e.parentElement!).display !== 'none').map((e) => e.getAttribute('alt')),
+    rows: document.querySelectorAll(`#${i} tr`).length,
+  }), id);
+  // a page that says nothing of colour schemes is light, on a dark system too
+  await expect.poll(() => shown('b')).toEqual({ logos: ['dark logo'], rows: 2 });
+  // one that follows the system (color-scheme: light dark, as apps with a dark mode write it): dark
+  let n = 0;
+  const again = async () => { message = JSON.stringify(parse(html + `<p>${++n}</p>`, { images: 'allow' })); await p.click('#again'); };
+  await p.evaluate(() => { document.documentElement.style.colorScheme = 'light dark'; });
+  requested.length = 0;
+  await again();
+  await expect.poll(() => shown('b')).toEqual({ logos: ['white logo'], rows: 1 });
+  // the templates' rendering shows the light one, as before
+  expect(await shown('a')).toEqual({ logos: ['dark logo'], rows: 2 });
+  // what the dark scheme hides was never built by the script
+  expect(await p.evaluate(() => document.querySelectorAll('#b img').length)).toBe(1);
+  // the system switches: built again
+  await p.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => shown('b')).toEqual({ logos: ['dark logo'], rows: 2 });
+  await p.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(() => shown('b')).toEqual({ logos: ['white logo'], rows: 1 });
+  // a body the app shows light (mail.css's .mail-light, or a color-scheme of its own) is built light on a dark system
+  await p.evaluate(() => { document.getElementById('b')!.style.colorScheme = 'light'; });
+  await again();
+  await expect.poll(() => shown('b')).toEqual({ logos: ['dark logo'], rows: 2 });
+  // taken out of the page and put back: nothing built again while the scheme is the same; again once it is not
+  await p.evaluate(() => { document.getElementById('b')!.style.colorScheme = ''; });
+  await again();
+  await expect.poll(() => shown('b')).toEqual({ logos: ['white logo'], rows: 1 });
+  const out = () => p.evaluate(() => { const b = document.getElementById('b')!; (window as never as { __b: Element; __img: Element }).__b = b; (window as never as { __img: Element }).__img = b.querySelector('img')!; b.remove(); });
+  const back = () => p.evaluate(() => { const w = window as never as { __b: Element; __img: Element }; document.querySelector('main')!.appendChild(w.__b); return w.__b.querySelector('img') === w.__img; });
+  await out();
+  expect(await back()).toBe(true);
+  await out();
+  await p.emulateMedia({ colorScheme: 'light' });
+  await back();
+  await expect.poll(() => shown('b')).toEqual({ logos: ['dark logo'], rows: 2 });
+  expect(requested).toContain('/white.png');
+  expect(errors).toEqual([]);
+  await p.close();
+});
+
+test('a dark style from an API: unset with \'\', held to what the table allows, and ignored when it is not an object', async () => {
+  const tree = {
+    type: 'body', style: {}, images: { origins: [] }, children: [
+      { ...el('p', {}, { display: 'none' }, ['shown dark only']), dark: { display: '' } },
+      { ...el('div', { id: 'h' }, { color: 'red' }, ['hostile']), dark: { position: 'fixed', 'z-index': '9', top: '0', 'background-color': 'url(http://x/)', 'background-image': 'url(http://x/)', width: '2px', proto: { color: 'blue' } } },
+      ...['str', 5, true, null, []].map((dark, i) => ({ ...el('span', {}, {}, [`bad ${i}`]), dark })),
+    ],
+  };
+  // an own `__proto__` key, as JSON.parse makes one
+  message = JSON.stringify(tree).replace('"proto":', '"__proto__":');
+  const p = await browser.newPage({ colorScheme: 'dark' });
+  const errors: string[] = [];
+  p.on('pageerror', (e) => errors.push(e.message));
+  await p.goto(url);
+  await p.evaluate(() => { document.documentElement.style.colorScheme = 'light dark'; });
+  message = JSON.stringify({ ...tree, children: [...tree.children, el('p', {}, {}, ['again'])] }).replace('"proto":', '"__proto__":');
+  await p.click('#again');
+  await expect.poll(() => p.evaluate(() => document.querySelector('#b .mail-box')?.textContent ?? '')).toContain('again');
+  const r = await p.evaluate(() => ({
+    text: document.querySelector('#b .mail-box')!.textContent,
+    hostile: document.querySelector('#b [id="mail-h"]')!.getAttribute('style'),
+  }));
+  expect(r.text).toBe('shown dark onlyhostilebad 0bad 1bad 2bad 3bad 4again');
+  expect(r.hostile).toBe('color: red; width: 2px;');
+  expect(errors).toEqual([]);
+  await p.close();
+});

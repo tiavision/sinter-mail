@@ -210,6 +210,8 @@ interface Context {
   ids: Set<string>;
   origins: Set<string>;
   styles: Map<RawElement, Style>;
+  /** the cascade's darkStyles: per element, its other values than colours in the dark scheme */
+  darkStyles: Map<RawElement, Style>;
   /** projected(): the style kept per resolved style and tag */
   projected: Map<Style, Map<Tag, Style>>;
   /** whether an element was marked as quoted history */
@@ -223,9 +225,9 @@ interface Context {
 function build(html: string, o: Options): Body {
   const root = parseHTML(html);
   if (o.legacyDisplay) legacyDisplay(root);
-  const { styles, colorScheme, dark } = resolve(root, { media: o.media });
+  const { styles, colorScheme, dark, darkStyles } = resolve(root, { media: o.media });
   const body = root.children.find((n): n is RawElement => n.type === 'element' && n.tag === 'body');
-  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, projected: new Map(), quoted: false, started: new Set(), outlook: false };
+  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, darkStyles, projected: new Map(), quoted: false, started: new Set(), outlook: false };
   if (body) scan(body, cx);
   const children = body ? nodes(body, 'body', cx) : [];
   // the body's style is the root's: its text properties and its background, the <html> element's under it
@@ -445,6 +447,12 @@ function element(el: RawElement, cx: Context): Element | null {
     image(el, attrs, cx);
   }
   const out: Element = { type: 'element', tag, attrs: F(attrs), style, children: info.void ? NO_CHILDREN() : nodes(el, tag, cx) };
+  const dark = cx.darkStyles.get(el);
+  if (dark) {
+    // only what the tag binds, as its style; shared per resolved style and tag as projected() shares the style
+    const d = projected(dark, tag, cx);
+    for (const _ in d) { out.dark = d; break; }
+  }
   const part = partOf(el, tag);
   if (part) {
     out.part = part;

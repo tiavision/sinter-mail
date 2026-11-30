@@ -172,6 +172,26 @@ describe('values', () => {
     expect(ex('background', '#fff url(x.png) no-repeat center / cover')).toEqual({ 'background-color': '#fff' });
     expect(ex('background', 'url(x.png)')).toEqual({ 'background-color': 'transparent' });
     expect(ex('background', 'red, url(x.png)')).toBeNull();
+    // a gradient of one colour (kept by clients that invert colours) paints as that colour
+    expect(ex('background', 'linear-gradient(#202124, #202124)')).toEqual({ 'background-color': '#202124' });
+    expect(ex('background', 'linear-gradient(to bottom, #222 0%, #222 100%)')).toEqual({ 'background-color': '#222' });
+    expect(ex('background', '-webkit-linear-gradient(90deg, red, red)')).toEqual({ 'background-color': 'red' });
+    expect(ex('background', '#fff linear-gradient(#000, #000)')).toEqual({ 'background-color': '#000' });
+    expect(ex('background', 'linear-gradient(#000, #fff)')).toEqual({ 'background-color': 'transparent' });
+    expect(ex('background', 'radial-gradient(#000, #000)')).toEqual({ 'background-color': 'transparent' });
+    expect(ex('background', 'linear-gradient(#000, #000), url(x.png)')).toEqual({ 'background-color': 'transparent' });
+    expect(ex('background', 'linear-gradient(to top left, #000, #000 50%, 60%, #000)')).toEqual({ 'background-color': '#000' });
+    expect(ex('background', '-webkit-linear-gradient(top, #000, #000) repeat scroll')).toEqual({ 'background-color': '#000' });
+    // limited to part of the box (a size, a position, no-repeat): it does not paint as a colour; nor does a colour
+    // with alpha, the text's colour, or arguments a browser refuses
+    for (const v of ['linear-gradient(#000, #000) no-repeat bottom / 100% 1px', 'linear-gradient(currentColor, currentColor) bottom / 100% 2px no-repeat',
+      'linear-gradient(#000, #000) no-repeat', 'linear-gradient(#000, #000) center', 'linear-gradient(currentcolor, currentcolor)',
+      'linear-gradient(foo bar baz, red, red)', 'linear-gradient(red, foo, red)', 'linear-gradient(red)', 'linear-gradient(10%, red, red)', 'linear-gradient(red, red, 10%)']) {
+      expect(ex('background', v), v).toEqual({ 'background-color': 'transparent' });
+    }
+    expect(ex('background', '#fff linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1))')).toEqual({ 'background-color': '#fff' });
+    expect(ex('background', '#fff linear-gradient(transparent, transparent)')).toEqual({ 'background-color': '#fff' });
+    expect(ex('background', '#fff linear-gradient(#0008, #0008)')).toEqual({ 'background-color': '#fff' });
     expect(ex('background', 'blurple')).toBeNull();
     expect(ex('font', 'italic bold 12px/1.5 Arial, sans-serif')).toEqual({ 'font-style': 'italic', 'font-variant': 'normal', 'font-weight': 'bold', 'font-size': '12px', 'line-height': '1.5', 'font-family': '"Arial", sans-serif' });
     expect(ex('font', '14px Georgia')).toMatchObject({ 'line-height': 'normal', 'font-weight': 'normal' });
@@ -310,6 +330,31 @@ describe('colour schemes', () => {
     // a non-colour property keeps its light value: light-dark() takes colours only
     expect(s.x['border-left-width']).toBeUndefined();
     expect(s.y).toMatchObject({ 'text-decoration': 'underline light-dark(#00f, #9cf)' });
+  });
+  test('what dark rules change besides colours: darkStyles, those properties only; colours stay light-dark()', () => {
+    const html = `<style>.on-dark { display: none } .w { width: 10px } @media (prefers-color-scheme: dark) { .on-light, .spacer { display: none !important } .on-dark { display: block !important }
+      .card { background: linear-gradient(#202124, #202124) !important } p { width: 20px } .w { width: 20px } }</style>
+      <img id=l class=on-light src=x.png style="background-color: #f8f8f8"><span id=d class=on-dark style="display: none"><img src=y.png></span>
+      <table id=c class=card style="background-color: #fefefe"><tr id=s class=spacer style="background-color: #fefefe"><td>&nbsp;</td></tr></table>
+      <p id=p style="width: 10px; color: #000">a</p><div id=w class=w>b</div>`;
+    const root = reference(html);
+    const { styles: light, darkStyles } = resolve(root, { media: 'wide' });
+    const byId = (m: Map<RawElement, Style>) => Object.fromEntries([...m].map(([e, v]) => [attr(e, 'id'), v]));
+    const l = byId(light), d = byId(darkStyles);
+    expect([l.l.display, l.d.display, l.s.display, l.p.width]).toEqual([undefined, 'none', undefined, '10px']);
+    // the inline width of #p wins in both schemes: nothing to switch
+    expect(d).toEqual({ l: { display: 'none' }, d: { display: 'block' }, s: { display: 'none' }, w: { width: '20px' } });
+    // colours: light-dark() in the style, never in darkStyles
+    expect(l.c['background-color']).toBe('light-dark(#fefefe, #202124)');
+  });
+  test('darkStyles: a property the dark scheme leaves unset is \'\'; shared styles keep their dark style', () => {
+    const html = `<style>@media (prefers-color-scheme: light) { .x { display: none } }</style>
+      <p id=a class=x>a</p><p id=b class=x>b</p>`;
+    const { darkStyles } = resolve(reference(html), { media: 'wide' });
+    const all = [...darkStyles.values()];
+    expect(all.length).toBe(2);
+    for (const v of all) expect(v).toEqual({ display: '' });
+    expect(all[0]).toBe(all[1]);
   });
   test('<style media>, a rule for light only, nesting', () => {
     expect(one(`<style media="(prefers-color-scheme: dark)">p { color: white }</style><p id=x>`)).toEqual({ color: 'light-dark(currentcolor, white)' });

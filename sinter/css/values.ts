@@ -587,10 +587,68 @@ const IMAGE_FUNCTIONS = new Set([
   '-webkit-repeating-linear-gradient', '-webkit-repeating-radial-gradient', '-webkit-gradient', 'cross-fade', '-webkit-cross-fade',
 ]);
 
+const GRADIENT_SIDES = new Set(['top', 'bottom', 'left', 'right']);
+const ANGLES = new Set(['deg', 'rad', 'grad', 'turn']);
+const isLengthPercentage = (p: CV) => (p.t === 'number' && p.n === 0) || p.t === 'percentage' || (p.t === 'dimension' && p.unit.toLowerCase() in UNITS);
+/** an opaque colour as color() writes it: no alpha, not transparent, not the text's colour */
+const opaque = (c: string) => c !== 'transparent' && c !== 'currentcolor' && !c.startsWith('rgba(') && !c.startsWith('hsla(')
+  && !(c[0] === '#' && (c.length === 5 || c.length === 9));
+
+/**
+ * The one colour of a linear gradient whose stops are all that colour, opaque (`linear-gradient(#222, #222)`), or
+ * null. Emails write it to keep a background in clients that invert colours (Outlook's dark mode leaves images alone),
+ * and it paints as that colour would. Its arguments are checked as a browser would: a direction (an angle, `to` and
+ * sides), then stops (the colour and up to two positions), with a position alone between two as a hint.
+ */
+function solidGradient(x: CV): string | null {
+  if (x.t !== 'func') return null;
+  const name = x.name.toLowerCase();
+  if (name !== 'linear-gradient' && name !== '-webkit-linear-gradient' && name !== 'repeating-linear-gradient' && name !== '-webkit-repeating-linear-gradient') return null;
+  const parts: CV[][] = [[]];
+  for (const a of x.args) {
+    if (a.t === 'ws') continue;
+    if (a.t === ',') parts.push([]);
+    else parts[parts.length - 1].push(a);
+  }
+  let c: string | null = null, stops = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part.length === 0) return null;
+    const colors = part.map(color);
+    const found = colors.filter((v): v is string => v !== null);
+    if (found.length === 0) {
+      // the direction, first: an angle, or `to` and one or two sides (-webkit- writes the sides alone)
+      if (i === 0) {
+        const p0 = part[0];
+        if (part.length === 1 && ((p0.t === 'dimension' && ANGLES.has(p0.unit.toLowerCase())) || (p0.t === 'number' && p0.n === 0))) continue;
+        const words = part.map(kw);
+        const sides = words[0] === 'to' ? words.slice(1) : name.startsWith('-webkit-') ? words : [];
+        if (sides.length >= 1 && sides.length <= 2 && sides.every((w) => w !== null && GRADIENT_SIDES.has(w))) continue;
+        return null;
+      }
+      // a hint: one position, between two stops
+      if (part.length === 1 && isLengthPercentage(part[0]) && stops > 0 && i < parts.length - 1) continue;
+      return null;
+    }
+    // a stop: one colour and up to two positions
+    if (found.length !== 1 || part.length > 3) return null;
+    for (let j = 0; j < part.length; j++) if (colors[j] === null && !isLengthPercentage(part[j])) return null;
+    if (c !== null && found[0] !== c) return null;
+    c = found[0];
+    stops++;
+  }
+  return stops >= 2 && c !== null && opaque(c) ? c : null;
+}
+
+/** what may stand beside a gradient in its layer and leave it painting the whole box: it repeats, it scrolls */
+const WHOLE = new Set(['repeat', 'scroll', 'fixed', 'local']);
+
 /**
  * `background`: only its colour is kept (images are not, in version 1), but the whole value is checked
  * as a browser would, so an invalid `background` does not reset the colour. A valid one without a
- * colour sets it to its initial value, `transparent`.
+ * colour sets it to its initial value, `transparent`. A gradient of one opaque colour (solidGradient) as its one
+ * layer, with nothing beside it that keeps it from covering the box (a size, a position, `no-repeat`), paints over the
+ * colour, and is kept as the colour instead. (A `background-size` or `background-repeat` written apart is not seen.)
  */
 function background(items: CV[]): Assignment[] | null {
   const xs = items.filter((x) => x.t !== 'ws');
@@ -600,13 +658,17 @@ function background(items: CV[]): Assignment[] | null {
     else layers[layers.length - 1].push(x);
   }
   let c: string | null = null;
+  let solid: string | null = null;
   for (let l = 0; l < layers.length; l++) {
     const layer = layers[l];
     if (layer.length === 0) return null;
     for (const x of layer) {
       const k = kw(x);
       if (k !== null && BG_KEYWORDS.has(k)) continue;
-      if (x.t === 'url' || (x.t === 'func' && IMAGE_FUNCTIONS.has(x.name.toLowerCase()))) continue;
+      if (x.t === 'url' || (x.t === 'func' && IMAGE_FUNCTIONS.has(x.name.toLowerCase()))) {
+        if (layers.length === 1 && layer.every((y) => y === x || color(y) !== null || WHOLE.has(kw(y) ?? ''))) solid = solidGradient(x);
+        continue;
+      }
       if (x.t === 'delim' && x.v === '/') continue;
       // positions and sizes (a position may be negative)
       if ((x.t === 'number' && x.n === 0) || x.t === 'percentage' || (x.t === 'dimension' && x.unit.toLowerCase() in UNITS)) continue;
@@ -616,7 +678,7 @@ function background(items: CV[]): Assignment[] | null {
       return null;
     }
   }
-  return [['background-color', c ?? 'transparent']];
+  return [['background-color', solid ?? c ?? 'transparent']];
 }
 
 /** `list-style`: type || position || image; `none` sets whichever of type and image is not given */

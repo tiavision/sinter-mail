@@ -6,10 +6,40 @@
 // style attribute; no value that could load a URL), text as text nodes. No markup is parsed.
 import { attrAllowed, styleAllowed } from '@tiaforge-ui/sinter';
 import { attrsOf, TAGS } from './tags.js';
-import type { Body, Element as El, Node as TreeNode, Tag } from './sinter.types.js';
+import type { Body, Element as El, Node as TreeNode, Style, Tag } from './sinter.types.js';
 
 const has = Object.prototype.hasOwnProperty;
-const shown = (n: TreeNode): n is El => n.type === 'element' && n.style.display !== 'none';
+
+type Scheme = 'light' | 'dark';
+/**
+ * In the current build: its scheme, or what tells it (asked once, at the first element with a dark style, so a body
+ * without one asks nothing), and whether an element it met has a dark style.
+ */
+let scheme: Scheme | (() => Scheme) = 'light', metDark = false;
+/** each element's style and dark style laid over it, by both objects (the tree shares them) */
+const merged = new WeakMap<object, WeakMap<object, Style>>();
+/** the style `n` is shown with in the current build's scheme: its `dark` laid over its style in a dark build */
+function styleOf(n: El): Style {
+  const d = n.dark;
+  // (a tree from JSON may hold anything here: what is not an object is no dark style)
+  if (!d || typeof d !== 'object') return n.style;
+  metDark = true;
+  if (typeof scheme === 'function') scheme = scheme();
+  if (scheme !== 'dark') return n.style;
+  let m = merged.get(n.style);
+  if (!m) merged.set(n.style, (m = new WeakMap()));
+  let s = m.get(d);
+  if (!s) {
+    s = {};
+    const st = n.style as Record<string, unknown>, dk = d as Record<string, unknown>;
+    // the style's properties the dark style leaves alone, then the dark style's set ones ('' unsets)
+    for (const p in st) if (!has.call(dk, p)) s[p as keyof Style] = st[p] as string;
+    for (const p in dk) { const v = dk[p]; if (v) s[p as keyof Style] = v as string; }
+    m.set(d, s);
+  }
+  return s;
+}
+const shown = (n: TreeNode): n is El => n.type === 'element' && styleOf(n).display !== 'none';
 
 /** per tag: its attributes (as a lookup with no prototype: a key of the tree is data), and each of its properties' place in its component's order */
 const ATTRS = {} as Record<Tag, Record<string, true>>, ORDER = {} as Record<Tag, Record<string, number>>;
@@ -35,29 +65,30 @@ let doc: Document, protos: WeakMap<object, Map<Tag, HTMLElement | null>>;
 /** in the current build: the first style object with each content */
 let byText = new Map<string, object>();
 function styled(n: El, tag: Tag): HTMLElement {
-  let m = protos.get(n.style);
+  const style = styleOf(n);
+  let m = protos.get(style);
   if (!m) {
     let k = '';
-    const s = n.style as Record<string, unknown>;
+    const s = style as Record<string, unknown>;
     for (const p in s) k += p + ':' + s[p] + ';';
     const first = byText.get(k);
     if (first) m = protos.get(first)!;
-    else { byText.set(k, n.style); m = new Map(); }
-    protos.set(n.style, m);
+    else { byText.set(k, style); m = new Map(); }
+    protos.set(style, m);
   }
   const p = m.get(tag);
   if (p) return p.cloneNode(false) as HTMLElement;
-  if (p === null) { const q = fresh(n, tag); m.set(tag, q); return q.cloneNode(false) as HTMLElement; }
+  if (p === null) { const q = fresh(style, tag); m.set(tag, q); return q.cloneNode(false) as HTMLElement; }
   m.set(tag, null);
-  return fresh(n, tag);
+  return fresh(style, tag);
 }
-/** a new element of `tag` with `n`'s style */
-function fresh(n: El, tag: Tag): HTMLElement {
+/** a new element of `tag` with the style `style` */
+function fresh(style: Style, tag: Tag): HTMLElement {
   const e = doc.createElement(tag);
   if (tag === 'a') { e.setAttribute('target', '_blank'); e.setAttribute('rel', 'noopener noreferrer'); }
   // the properties the tag binds, in its component's order: the tree's own order when that is the same (parse.ts
   // writes them so), else the table's
-  const s = n.style as Record<string, unknown>, st = e.style, order = ORDER[tag];
+  const s = style as Record<string, unknown>, st = e.style, order = ORDER[tag];
   let at = 0, sorted = true;
   for (const p in s) { const i = order[p]; if (i !== undefined) { if (i < at) { sorted = false; break; } at = i; } }
   if (sorted) { for (const p in s) if (order[p] !== undefined) put(st, p, s[p]); }
@@ -91,7 +122,7 @@ function flow(n: { children: TreeNode[] }, e: Node): void {
   if (list.length === 1 && list[0]!.type === 'text') { e.textContent = list[0]!.value; return; }
   for (const c of list) {
     if (c.type === 'text') e.appendChild(doc.createTextNode(c.value));
-    else if (c.style.display !== 'none') node(c, e);
+    else if (shown(c)) node(c, e);
   }
 }
 function node(n: El, parent: Node): void {
@@ -109,12 +140,12 @@ function node(n: El, parent: Node): void {
 function table(n: El, e: HTMLElement): void {
   for (const s of n.children) {
     if (s.type !== 'element') continue;
-    if (shown(s) && s.tag === 'caption') { const c = open(s, 'caption'); flow(s, c); e.appendChild(c); }
+    if (s.tag === 'caption' && shown(s)) { const c = open(s, 'caption'); flow(s, c); e.appendChild(c); }
     else if (s.tag === 'colgroup') {
       const g = open(s, 'colgroup');
       for (const k of s.children) if (k.type === 'element') g.appendChild(open(k, 'col'));
       e.appendChild(g);
-    } else if (shown(s)) {
+    } else if (s.tag !== 'caption' && shown(s)) {
       const sec = open(s, s.tag === 'thead' || s.tag === 'tfoot' ? s.tag : 'tbody');
       for (const r of s.children) {
         if (!shown(r)) continue;
@@ -127,12 +158,20 @@ function table(n: El, e: HTMLElement): void {
   }
 }
 
-/** the children of `b` as a fragment, of `into` (the page's document by default) */
-export function build(b: Body, into: Document = document): DocumentFragment {
+/**
+ * The children of `b` as a fragment, of `into` (the page's document by default), for `shownIn`, the scheme or a function
+ * that tells it (called at the first element with a dark style, if any): in `'dark'`, each element's `dark` style laid
+ * over its style (what is hidden there is not built). `dark`: whether any element met has a dark style, so the fragment
+ * would differ in the other scheme.
+ */
+export function build(b: Body, into: Document = document, shownIn: Scheme | (() => Scheme) = 'light'): DocumentFragment & { dark?: boolean } {
   doc = into;
   protos = protosOf.get(into) ?? new WeakMap();
   protosOf.set(into, protos);
-  const f = into.createDocumentFragment();
-  try { flow(b, f); } finally { byText = new Map(); }
+  scheme = shownIn;
+  metDark = false;
+  const f: DocumentFragment & { dark?: boolean } = into.createDocumentFragment();
+  try { flow(b, f); } finally { byText = new Map(); scheme = 'light'; }
+  if (metDark) f.dark = true;
   return f;
 }

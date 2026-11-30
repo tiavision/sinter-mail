@@ -81,6 +81,14 @@ export interface Element {
    * Thunderbird, Outlook, Yahoo, Proton). Rendered as the classes `mail-quote` and `mail-signature`.
    */
   part?: 'quote' | 'signature';
+  /**
+   * what the element's style is where it is shown in the dark scheme, when the email's `prefers-color-scheme: dark`
+   * rules change more than its colours (which are `light-dark()` in `style`): those properties only, `''` for one the
+   * dark scheme leaves unset. A logo swapped (`{ display: 'none' }` on the dark one, `{ display: 'block' }` on the
+   * white one), a light spacer row hidden. `<mail-body>`'s script applies it where its root is shown dark; the
+   * template rendering (a body known at build time, or the `link` and `image` slots filled) shows `style` alone.
+   */
+  dark?: Style;
   children: Node[];
 }
 

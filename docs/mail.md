@@ -206,8 +206,22 @@ root. [`mail.css`](#mailcss) gives `.mail-light` a light canvas, or write your o
 .mail-light :where(a) { color: LinkText; }
 ```
 
-A dark rule's other properties (a light logo hidden, a dark one shown) keep their light values:
-`light-dark()` takes colours only.
+A dark rule's other properties (a dark logo hidden and a white one shown, a light spacer row hidden) cannot be
+`light-dark()`, which takes colours only. An element whose style differs so in the dark scheme carries those
+properties as `dark` (`{ display: 'none' }`, `''` for one the dark scheme leaves unset) beside its light `style`.
+`<mail-body>`'s script (a body that arrives at run time, with no `link` or `image` fill) reads the scheme its root is
+shown in (the page's, or what the app or `.mail-light` sets around it) and builds the body for it, `dark` laid over
+`style` when dark; what that scheme hides is not built, so its images are not requested. It builds the body again
+when the system's scheme changes (`prefers-color-scheme`); an app that switches its own theme without the system
+renders the body again (a new body object) to follow. Building again replaces the body's elements, so a selection in
+it or an opened `<details>` is not kept. The template rendering (a body known at build time, or a fill) shows `style`
+alone, the light layout. The `<body>`'s own non-colour properties keep their light values (`Body` has no `dark`).
+
+Emails also keep a dark background as a gradient of one colour (`background: linear-gradient(#202124, #202124)`,
+which clients that invert colours leave alone). In the `background` shorthand, a gradient of one opaque colour as
+its only layer, with nothing that keeps it from covering the box (a size, a position, `no-repeat`), is kept as its
+colour; a gradient in `background-image` is not, and a `background-size` or `background-repeat` written apart
+from the shorthand is not seen.
 
 ## Quoted history and signatures
 
@@ -1041,7 +1055,8 @@ What `mail.mime` guarantees, whatever the message:
 - Only the email's own styles and the browser's: no `:hover`, no animation, no web fonts, no background
   images.
 - `@media` is decided at parse time, for one width (`media`), not as the reader resizes: parse again with
-  the other `media` to switch, when [`<mail-width>`](#the-readers-width-mail-width) says so. Only the colour scheme follows the page, and only for colours (`light-dark()`).
+  the other `media` to switch, when [`<mail-width>`](#the-readers-width-mail-width) says so. Only the colour scheme follows the page: colours by `light-dark()`, what dark rules change besides colours by
+  `<mail-body>`'s script (its template rendering shows the light layout).
 - Quirks mode is not followed: class names match case-sensitively and unitless lengths are dropped.
 - The parser's size: about 40 kB gzip with the cascade. The HTML parser is about 17.5 kB of it, nearly half of
   that the HTML standard's entity table, and the cascade about 19 kB. A server that sends the tree ships
