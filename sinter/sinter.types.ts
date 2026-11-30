@@ -164,8 +164,39 @@ export interface PlainOptions {
   delsp?: boolean;
 }
 
-/** a link of the body, as mail.links returns it */
-export interface LinkInfo {
+/**
+ * What is worth a second look about a link:
+ * - `host-mismatch`: the text names a host (a URL, `www.…`, `name.tld`, or an email address's domain) that is not the
+ *   link's host, nor a parent or a subdomain of it (`www.` aside); for an http(s) link.
+ * - `address-mismatch`: a mailto link whose text holds an email address it does not write to.
+ * - `userinfo`: an http(s) link with a user name or password before its host (`https://paypal.com@evil.example/`).
+ * - `ip`: an http(s) link to an IP address (IPv4 in any form the URL parser reads, or IPv6) instead of a name.
+ * - `idn`: an http(s) link to an internationalized host (an `xn--` label), each label in one script.
+ * - `homograph`: the same with a label that mixes Latin, Greek, Cyrillic or Armenian letters, or is written in
+ *   Cyrillic letters that all look Latin under a TLD that is not Cyrillic (`аррӏе.com`). Never with `idn`.
+ */
+export type LinkFlag = 'host-mismatch' | 'address-mismatch' | 'userinfo' | 'ip' | 'idn' | 'homograph';
+
+/** a link checked: what mail.checkLink returns, and what mail.links and <mail-body>'s `mail-link` event carry */
+export interface LinkCheck {
+  /** the href, as given */
   href: string;
+  /** the text, as given */
   text: string;
+  /** the link's host as the URL standard serializes it (lowercase ASCII, punycode; `[…]` for IPv6), for http(s) links; else null */
+  host: string | null;
+  /**
+   * what the text claims to be, when it claims something: for an http(s) link, the host of the first name in the text
+   * that differs from `host` (else of the first name), in the same form as `host`; for a mailto link, the first
+   * address in the text that it does not write to (else the first address); null when the text names nothing
+   */
+  shown: string | null;
+  /** what is worth a second look, in the order of LinkFlag's list; empty for an unremarkable link */
+  flags: LinkFlag[];
 }
+
+/**
+ * a link of the body, as mail.links returns it and <mail-body>'s `mail-link` event carries it: mail.checkLink's
+ * result, with `text` the link's text as mail.text gives it (the check reads it without what the email's styles hide)
+ */
+export interface LinkInfo extends LinkCheck {}

@@ -1,9 +1,11 @@
 // Helpers that read a body's tree: `mail.text` (a preview, a search snippet) and `mail.links` (an app that lists
-// or checks a message's links). This module does not import the parser, so these stay ordinary helpers when an
-// app makes the package lazy: they render early and fold at build time. Pure functions of their arguments, with
-// no globals beyond the language's and no recursion: a deep tree does not overflow the stack. No cache (a walk is
-// cheap next to a parse), but in mail.unquoted, whose copy must be the same object for the same tree.
-import type { Body, Element, LinkInfo, Node, Tag } from './sinter.types.js';
+// or checks a message's links, each checked by mail.checkLink). This module does not import the parser, so these stay
+// ordinary helpers when an app makes the package lazy: they render early and fold at build time. Pure functions of
+// their arguments, with no globals beyond the language's and URL, and no recursion: a deep tree does not overflow the
+// stack. No cache (a walk is cheap next to a parse), but in mail.unquoted, whose copy must be the same object for the
+// same tree.
+import { checkLink } from './link.js';
+import type { Body, Element, LinkInfo, Node, Style, Tag } from './sinter.types.js';
 
 /** how an element lays out its text: on the line, as a block, a table row or cell, or not at all */
 type Kind = 'inline' | 'block' | 'row' | 'cell' | 'none';
@@ -50,6 +52,44 @@ function spaceOf(el: Element, inherited: Space): Space {
  * nothing.
  */
 export function text(node: Node | Body | null | undefined): string {
+  return textOf(node, false);
+}
+
+/** a length of zero (`0`, `0px`, `0em`, `0%`) */
+const ZERO = /^[+-]?(?:0+\.?0*|\.0+)(?:[a-z]+|%)?$/i;
+/** a font size relative to the parent's (zero when the parent's is) */
+const RELATIVE = /(?:em|ex|ch|cap|ic|lh|%)$|^(?:smaller|larger)$/i;
+/** a colour that paints nothing, as the cascade writes it: `transparent`, or an alpha of zero */
+const CLEAR = /^transparent$|^#(?:[\da-f]{3}0|[\da-f]{6}00)$|^(?:rgba|hsla)\([^)]*,\s*0\)$/;
+
+/**
+ * Whether an element's own style hides it and all it holds: no opacity. Not a box of no size that clips its content:
+ * whether that hides the text depends on the layout (width, height and overflow do nothing on an inline box, a
+ * min-width or min-height overrides them, a table cell grows to its content), and text taken for hidden while the
+ * reader sees it would go unchecked, which is worse than a hidden separator that is read.
+ */
+function hides(st: Style): boolean {
+  return st.opacity !== undefined && ZERO.test(st.opacity);
+}
+
+/** what keeps an element's text from being seen, inherited: a font size of zero, a colour that paints nothing */
+interface Unseen { zero: boolean; clear: boolean }
+const SEEN: Unseen = { zero: false, clear: false };
+
+/** an element's Unseen, from its own style and its parent's: a relative font size inside a zero one stays zero */
+function unseen(st: Style, parent: Unseen): Unseen {
+  const fs = st['font-size'], c = st.color;
+  const zero = fs === undefined ? parent.zero : ZERO.test(fs) || (parent.zero && RELATIVE.test(fs));
+  const clear = c === undefined ? parent.clear : CLEAR.test(c);
+  return zero === parent.zero && clear === parent.clear ? parent : { zero, clear };
+}
+
+/**
+ * The text as a reader sees it; with `shown`, without what the email's styles keep from being seen though it is laid
+ * out (a font size of zero, a transparent colour, no opacity): what a link's text claims, for
+ * mail.checkLink, so that a hidden separator (`pay<span style="font-size:0">-x</span>pal.com`) does not split a name.
+ */
+export function textOf(node: Node | Body | null | undefined, shown: boolean): string {
   if (node == null) return '';
   if (node.type === 'text') return node.value;
   let out = '', breaks = 0, space = false, tab = false;
@@ -74,9 +114,10 @@ export function text(node: Node | Body | null | undefined): string {
     }
     if (pos < value.length) put(value.slice(pos));
   };
-  type Frame = { nodes: readonly Node[]; i: number; ws: Space; after: number; cells: number };
+  type Frame = { nodes: readonly Node[]; i: number; ws: Space; after: number; cells: number; unseen: Unseen };
   const root = node.type === 'element' ? node : null;
-  const stack: Frame[] = [{ nodes: node.children, i: 0, ws: root ? spaceOf(root, 'collapse') : 'collapse', after: 0, cells: 0 }];
+  if (shown && root && hides(root.style)) return '';
+  const stack: Frame[] = [{ nodes: node.children, i: 0, ws: root ? spaceOf(root, 'collapse') : 'collapse', after: 0, cells: 0, unseen: shown && root ? unseen(root.style, SEEN) : SEEN }];
   while (stack.length) {
     const f = stack[stack.length - 1]!;
     if (f.i >= f.nodes.length) {
@@ -85,7 +126,7 @@ export function text(node: Node | Body | null | undefined): string {
       continue;
     }
     const n = f.nodes[f.i++]!;
-    if (n.type === 'text') { write(n.value, f.ws); continue; }
+    if (n.type === 'text') { if (!f.unseen.zero && !f.unseen.clear) write(n.value, f.ws); continue; }
     if (n.tag === 'br') {
       // a line break of its own, after the breaks already due
       if (out && breaks) out += '\n'.repeat(breaks);
@@ -94,18 +135,31 @@ export function text(node: Node | Body | null | undefined): string {
       continue;
     }
     const kind = kindOf(n);
-    if (kind === 'none') continue;
+    if (kind === 'none' || (shown && hides(n.style))) continue;
     let after = 0;
     if (kind === 'block') after = PARAGRAPH.has(n.tag) ? 2 : 1;
     else if (kind === 'row') after = 1;
     else if (kind === 'cell' && f.cells++ && !breaks) { tab = true; space = false; }
     if (after) { breaks = Math.max(breaks, after); space = tab = false; }
-    stack.push({ nodes: n.children, i: 0, ws: spaceOf(n, f.ws), after, cells: 0 });
+    stack.push({ nodes: n.children, i: 0, ws: spaceOf(n, f.ws), after, cells: 0, unseen: shown ? unseen(n.style, f.unseen) : SEEN });
   }
   return out.replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
 }
 
-/** Every link of `body` (an `a` with an `href`), in document order: its href and its text (`text()`). */
+/**
+ * A link of the tree checked (mail.checkLink): its href, its text (`text()`), and what the check finds in the text the
+ * reader sees (`textOf(…, true)`: without what the email's styles hide). What mail.links lists and <mail-body>'s
+ * `mail-link` event carries.
+ */
+export function linkInfo(n: Element): LinkInfo {
+  const href = n.attrs.href ?? '';
+  return { ...checkLink(href, textOf(n, true)), text: text(n) };
+}
+
+/**
+ * Every link of `body` (an `a` with an `href`), in document order: its href, its text (`text()`), and what
+ * mail.checkLink finds (`host`, `shown`, `flags`), from the text the reader sees.
+ */
 export function links(body: Body | null | undefined): LinkInfo[] {
   const out: LinkInfo[] = [];
   if (!body) return out;
@@ -115,7 +169,7 @@ export function links(body: Body | null | undefined): LinkInfo[] {
     if (f.i >= f.nodes.length) { stack.pop(); continue; }
     const n = f.nodes[f.i++]!;
     if (n.type !== 'element') continue;
-    if (n.tag === 'a' && n.attrs.href) out.push({ href: n.attrs.href, text: text(n) });
+    if (n.tag === 'a' && n.attrs.href) out.push(linkInfo(n));
     if (n.children.length) stack.push({ nodes: n.children, i: 0 });
   }
   return out;

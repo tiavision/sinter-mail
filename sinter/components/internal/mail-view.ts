@@ -7,7 +7,12 @@
 // page's scheme, or the one an app or mail.css gives the body), and built again when the system's scheme changes.
 // The scheme is read only for such an email, at its first dark style, once the body before is gone (reading a computed
 // style restyles what is in the box).
-import { build } from '../../build.js';
+//
+// A link of the email the reader activates (a click, a middle click) is reported as a `mail-link` event, checked from
+// the tree's node the builder made it from (linkNode): a handler that cancels the event keeps the link from opening.
+import { activated } from '../../activate.js';
+import { build, linkNode } from '../../build.js';
+import { linkInfo } from '../../tree.js';
 import type { Body } from '../../sinter.types.js';
 import { MailViewComponent } from './mail-view.html';
 
@@ -21,13 +26,28 @@ export class MailView extends MailViewComponent {
   /** the system's scheme, watched while the body shown has dark styles and the element is in the page */
   #query: MediaQueryList | null = null;
   #change = () => this.#again();
+  #click = (ev: MouseEvent) => this.#activate(ev);
 
   connected() {
+    this.root.addEventListener('click', this.#click);
+    this.root.addEventListener('auxclick', this.#click);
     if (this.#of === undefined) this.#render();
     else this.#again();
   }
   propsChanged() { this.#render(); }
-  disconnected() { this.#watch(false); }
+  disconnected() {
+    this.root.removeEventListener('click', this.#click);
+    this.root.removeEventListener('auxclick', this.#click);
+    this.#watch(false);
+  }
+
+  /** the email's link a click activates, reported; not opened when a handler cancels the event */
+  #activate(ev: MouseEvent) {
+    const box = this.root.firstElementChild;
+    const a = box ? activated(ev, box) : null;
+    const n = a && linkNode(a);
+    if (n && !this.emit('mail-link', linkInfo(n))) ev.preventDefault();
+  }
 
   #render() {
     const b = this.props.body ?? null;

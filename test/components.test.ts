@@ -24,9 +24,10 @@ test('the Tag union of sinter.types.ts is the table\'s tags', () => {
   expect([...union.matchAll(/'([a-z0-9]+)'/g)].map((m) => m[1]).sort()).toEqual(tags);
 });
 
-test('one component per tag that renders on its own, the dispatch and the orphan, and <mail-body>\'s two renderings: no other file', () => {
-  // mail-tree and mail-view are written by hand (build-components.mjs leaves them): <mail-body>'s templates and its script renderer
-  expect(internal).toEqual([...own.map((t) => `mail-${t}.html`), 'mail-node.html', 'mail-orphan.html', 'mail-tree.html', 'mail-view.html'].sort());
+test('one component per tag that renders on its own, the dispatch and the orphan, and <mail-body>\'s three renderings: no other file', () => {
+  // mail-tree, mail-live and mail-view are written by hand (build-components.mjs leaves them): <mail-body>'s templates,
+  // the same with a script, and its script renderer
+  expect(internal).toEqual([...own.map((t) => `mail-${t}.html`), 'mail-live.html', 'mail-node.html', 'mail-orphan.html', 'mail-tree.html', 'mail-view.html'].sort());
   // a table's parts have no component: mail-table renders them
   for (const t of inTable) expect(internal).not.toContain(`mail-${t}.html`);
 });
@@ -85,10 +86,17 @@ test('no whitespace between tags in any component\'s markup', () => {
   }
 });
 
+test('<mail-live> is <mail-tree> with its event declared: the same markup', () => {
+  const tree = markup(join(DIR, 'internal/mail-tree.html')), live = markup(join(DIR, 'internal/mail-live.html'));
+  expect(live).toBe(tree.replace('}">', '}" data-sn-emits="{ \'mail-link\': LinkInfo }">'));
+  // the three renderings and <mail-body> declare the same event
+  for (const f of ['internal/mail-view.html', 'mail-body.html']) expect(markup(join(DIR, f)), f).toContain(`data-sn-emits="{ 'mail-link': LinkInfo }"`);
+});
+
 test('every attribute and property of the table is bound where its tag renders, the id with its prefix', () => {
   const p = markup(join(DIR, 'internal/mail-p.html'));
   for (const prop of TAGS.p.props) expect(p).toContain(`'${prop}': node.style['${prop}']`.replace(/^'([a-z]+)': node\.style\['\1'\]$/, '$1: node.style.$1'));
   expect(p).toContain("id: node.attrs.id ? 'mail-' + node.attrs.id : null");
-  expect(read(join(DIR, 'internal/mail-a.html'))).toContain(`<a target="_blank" rel="noopener noreferrer" data-sn-attr="{ dir: node.attrs.dir, lang: node.attrs.lang, title: node.attrs.title, id: node.attrs.id ? 'mail-' + node.attrs.id : null, href: node.attrs.href }"`);
+  expect(read(join(DIR, 'internal/mail-a.html'))).toContain(`<a target="_blank" rel="noopener noreferrer" data-mail-link data-sn-attr="{ dir: node.attrs.dir, lang: node.attrs.lang, title: node.attrs.title, id: node.attrs.id ? 'mail-' + node.attrs.id : null, href: node.attrs.href }"`);
   expect(read(join(DIR, 'internal/mail-img.html'))).toContain('srcset: null');
 });

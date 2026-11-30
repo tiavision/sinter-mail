@@ -107,8 +107,8 @@ for (const tag of own) {
   const name = `mail-${tag}.html`;
   if (tag === 'a') {
     files[name] = component(
-      'A link: its root is the `link` slot; the default opens the address in a new tab, without the opener or the referrer.',
-      `<slot name="link" data-sn-with="{ node }">${element('node', 'a', children('node', 'c'), { literal: ' target="_blank" rel="noopener noreferrer"' })}</slot>`,
+      'A link: its root is the `link` slot; the default opens the address in a new tab, without the opener or the referrer. `data-mail-link` marks it as the email\'s own: <mail-live> finds the link a click is on by it, among an image fill\'s.',
+      `<slot name="link" data-sn-with="{ node }">${element('node', 'a', children('node', 'c'), { literal: ' target="_blank" rel="noopener noreferrer" data-mail-link' })}</slot>`,
     );
   } else if (tag === 'img') {
     files[name] = component(
@@ -127,8 +127,9 @@ for (const tag of own) {
 
 // ── write or check ────────────────────────────────────────────────────────────────────────────────────
 const check = process.argv.includes('--check');
-// written by hand, not from the table: <mail-body>'s template rendering and its script renderer (mail-view.ts)
-const HAND = new Set(['mail-tree.html', 'mail-view.html']);
+// written by hand, not from the table: <mail-body>'s template renderings (mail-live.ts beside the second) and its script
+// renderer (mail-view.ts)
+const HAND = new Set(['mail-tree.html', 'mail-live.html', 'mail-view.html']);
 const present = existsSync(OUT) ? readdirSync(OUT).filter((f) => f.endsWith('.html') && !HAND.has(f)) : [];
 const stale = present.filter((f) => !(f in files));
 const differ = Object.entries(files).filter(([f, s]) => !existsSync(join(OUT, f)) || readFileSync(join(OUT, f), 'utf8') !== s).map(([f]) => f);

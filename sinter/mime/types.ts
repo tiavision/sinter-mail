@@ -156,7 +156,16 @@ export interface Attachment {
   size: number;
   ref: Ref;
   protection: Protection;
+  /** what opening it may do, by the last extension of `filename` (mail.fileRisk); null for anything else */
+  risk: FileRisk | null;
 }
+
+/**
+ * What opening a file may do, by its name's last extension (mail.fileRisk): `'program'` runs or installs something
+ * (`exe`, `scr`, `js`, `lnk`, `iso`, …), `'page'` opens in the browser (`html`, `svg`, `url`, …), `'macro'` is an
+ * office file that runs code (`docm`, `xlsm`, `one`, …).
+ */
+export type FileRisk = 'program' | 'page' | 'macro';
 
 export interface Inline { contentId: string; attachment: string }
 

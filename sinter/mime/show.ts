@@ -10,6 +10,7 @@ import { asciiLower, decodeText } from './charset.js';
 import { base64Result, quotedPrintable, transferDecode, type Sink } from './decode.js';
 import { parseDate } from './date.js';
 import { filename } from './filename.js';
+import { fileRisk } from './risk.js';
 import { clean, messageIds, unstructured, type RawField } from './headers.js';
 import { checkSigned, cryptoShape, encryptedFile, showEncrypted, showSigned, showText } from './crypto.js';
 import { all, isMultipart, isNestedMessage, paramOf, type Entity, type Found } from './scan.js';
@@ -281,7 +282,7 @@ export function attach(r: Reader, e: Entity, scope: Scope, kind: AttachmentKind,
   const a: Attachment = {
     id: shownId(e), filename: names.filename, originalFilename: names.originalFilename, contentType: e.type, disposition: e.disposition,
     kind, contentId: contentIdOf(e), size: ref.encoding === 'identity' ? ref.end - ref.start : body(r, e).length, ref,
-    protection: { ...ctx.protection },
+    protection: { ...ctx.protection }, risk: fileRisk(names.filename),
   };
   scope.attachments.push(a);
   scope.of.set(a, e);

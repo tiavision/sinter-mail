@@ -89,6 +89,22 @@ describe('links', () => {
     const b = parse('<a href="#x">x</a><p id="x">1</p><p id="x">2</p>');
     expect(els(b).filter((e) => e.attrs.id === 'x')).toHaveLength(1);
   });
+  test('a link\'s title is its target: the email\'s own title on the link or inside it is left out', () => {
+    const b = parse('<a href="https://evil.example/x" title="https://paypal.com/" lang="en"><span title="https://paypal.com/">Pay</span><b><i title="t">Pal</i></b><img src="https://x.example/i.png" title="i" alt="a"></a>'
+      + '<a href="mailto:a@b.example" title="x">m</a><a href="tel:+1" title="x">t</a><a href="#top" title="Up">up</a><a title="no href">n</a>'
+      + '<p id="top"><abbr title="HyperText Markup Language">HTML</abbr></p>');
+    const a = els(b).filter((e) => e.tag === 'a');
+    // the target, in the tag's order of attributes
+    expect(a[0]!.attrs).toEqual({ lang: 'en', title: 'https://evil.example/x', href: 'https://evil.example/x' });
+    expect(Object.keys(a[0]!.attrs)).toEqual(['lang', 'title', 'href']);
+    expect(els(a[0]!).filter((e) => e !== a[0]).map((e) => e.attrs.title)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(a.slice(1).map((e) => e.attrs.title)).toEqual(['mailto:a@b.example', 'tel:+1', undefined, undefined]);
+    // outside a link, a title stays
+    expect(first(b, 'abbr').attrs.title).toBe('HyperText Markup Language');
+    // and from mail.plain: the href it writes
+    const p = els(plain('see www.example.com or ann@example.com')).filter((e) => e.tag === 'a');
+    expect(p.map((e) => e.attrs)).toEqual([{ title: 'http://www.example.com', href: 'http://www.example.com' }, { title: 'mailto:ann@example.com', href: 'mailto:ann@example.com' }]);
+  });
 });
 
 describe('images', () => {

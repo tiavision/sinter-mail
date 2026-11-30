@@ -76,7 +76,7 @@ function html(n: Node): string {
   const attrs = attrsOf(n.tag).flatMap((a) => (n.attrs[a] === undefined ? [] : [` ${a}="${escAttr(a === 'id' ? `mail-${n.attrs[a]}` : n.attrs[a]!)}"`]));
   const style = TAGS[n.tag].props.flatMap((p) => (n.style[p] === undefined ? [] : [`${p}: ${n.style[p]}`])).join('; ');
   const cls = n.part ? ` class="mail-${n.part}"` : '';
-  const open = `<${n.tag}${n.tag === 'a' ? ' target="_blank" rel="noopener noreferrer"' : ''}${attrs.join('')}${cls}${style ? ` style="${escAttr(style)}"` : ''}>`;
+  const open = `<${n.tag}${n.tag === 'a' ? ' target="_blank" rel="noopener noreferrer" data-mail-link=""' : ''}${attrs.join('')}${cls}${style ? ` style="${escAttr(style)}"` : ''}>`;
   return VOID.has(n.tag) ? open : `${open}${n.children.map(html).join('')}</${n.tag}>`;
 }
 const noScript = (s: string) => s.replace(/<script type="speculationrules">[^<]*<\/script>/, '');
@@ -97,9 +97,9 @@ test('the HTML is the tree: each element, its attributes and inline styles, link
   expect(page).toContain('<div class="mail" id="message" style="display: flow-root; color: rgb(34, 34, 34); font-family: Arial, sans-serif; background-color: rgb(238, 238, 238)"><div class="mail-box" style="display: flow-root; overflow: clip; inline-size: fit-content; min-inline-size: 100%; max-inline-size: none">');
   expect(mail(page)).toBe(body.children.map(html).join(''));
   // spot checks of what the expected HTML encodes
-  expect(page).toContain('<a target="_blank" rel="noopener noreferrer" href="https://example.com/news" style="color: rgb(0, 102, 204); text-decoration: none">News</a>');
+  expect(page).toContain('<a target="_blank" rel="noopener noreferrer" data-mail-link="" href="https://example.com/news" style="color: rgb(0, 102, 204); text-decoration: none">News</a>');
   expect(page).toContain('<table id="mail-top" ');
-  expect(page).toContain('<p id="mail-bottom"><a target="_blank" rel="noopener noreferrer" href="#mail-top">Back to top</a>');
+  expect(page).toContain('<p id="mail-bottom"><a target="_blank" rel="noopener noreferrer" data-mail-link="" href="#mail-top">Back to top</a>');
   // a blocked image: no src, its box kept; no image is given a srcset or a <picture>
   expect(page).toContain('<img alt="Acme Weekly" width="200" height="50" style="display: block; width: 200px; height: 50px; border-top-width: 0px">');
   expect(page).not.toMatch(/srcset|<picture/);

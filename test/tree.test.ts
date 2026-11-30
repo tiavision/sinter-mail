@@ -47,9 +47,14 @@ test('links: every a with an href, in document order, with its text', () => {
     el('table', [el('tbody', [el('tr', [el('td', [el('a', [el('b', [t('Buy')]), t('  now')], {}, { href: 'https://x.example/buy' })])])])]),
     el('a', [], {}, { href: '' }),
   );
-  expect(links(b)).toEqual([{ href: 'https://x.example/', text: 'Home' }, { href: 'https://x.example/buy', text: 'Buy now' }]);
+  // each with mail.checkLink's host, shown and flags
+  expect(links(b)).toEqual([
+    { href: 'https://x.example/', text: 'Home', host: 'x.example', shown: null, flags: [] },
+    { href: 'https://x.example/buy', text: 'Buy now', host: 'x.example', shown: null, flags: [] },
+  ]);
   expect(links(plain('mail ann@example.com or\n> https://a.example/x.'))).toEqual([
-    { href: 'mailto:ann@example.com', text: 'ann@example.com' }, { href: 'https://a.example/x', text: 'https://a.example/x' },
+    { href: 'mailto:ann@example.com', text: 'ann@example.com', host: null, shown: 'ann@example.com', flags: [] },
+    { href: 'https://a.example/x', text: 'https://a.example/x', host: 'a.example', shown: 'a.example', flags: [] },
   ]);
   expect(links(null)).toEqual([]);
   expect(links(body())).toEqual([]);
@@ -66,10 +71,13 @@ test('deep and long trees: no recursion, linear', () => {
   expect(links(body(...Array.from({ length: 1e4 }, () => el('a', [t('l')], {}, { href: '/x' }))))).toHaveLength(1e4);
 });
 
-test('tree.ts imports no parser', () => {
-  const src = readFileSync(new URL('../sinter/tree.ts', import.meta.url), 'utf8');
-  const imports = [...src.matchAll(/^\s*(?:import|export)\b[^'"]*?from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
-  expect(imports).toEqual(['./sinter.types.js']);
+test('tree.ts imports no parser: only link.ts, which imports only the punycode decoder, which imports nothing', () => {
+  const imports = (f: string) => [...readFileSync(new URL(`../sinter/${f}`, import.meta.url), 'utf8')
+    .matchAll(/^\s*(?:import|export)\b[^'"]*?from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
+  expect(imports('tree.ts')).toEqual(['./link.js', './sinter.types.js']);
+  expect(imports('link.ts')).toEqual(['./mime/punycode.js', './sinter.types.js']);
+  expect(imports('mime/punycode.ts')).toEqual([]);
+  expect(imports('mime/risk.ts')).toEqual(['./types.js']);
 });
 
 test('mail.progressive, deprecated, gives the body back as it is', async () => {

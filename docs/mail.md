@@ -36,7 +36,7 @@ export default defineConfig({
 export * as mail from '@tiavision/sinter-mail';
 
 // src/sinter.types.ts: the tree's types, for your own declarations
-export type { Body, Element } from '@tiavision/sinter-mail';
+export type { Body, Element, LinkInfo } from '@tiavision/sinter-mail';
 ```
 
 sinter-mail needs sinter 0.22.0 or later.
@@ -59,8 +59,8 @@ parser has arrived, and `<mail-body>` with no body renders an empty `<div class=
 sinter({ libraries: ['@tiavision/sinter-mail'], lazy: ['@tiavision/sinter-mail'] })
 ```
 
-`mail.plain`, `mail.text`, `mail.links`, `mail.unquoted`, `mail.bytes` and `mail.imageType` live in modules that
-do not import the parser, so they stay ordinary helpers either way. `mail.mime` imports the MIME reader, a chunk of
+`mail.plain`, `mail.text`, `mail.links`, `mail.checkLink`, `mail.unquoted`, `mail.bytes`, `mail.imageType` and
+`mail.fileRisk` live in modules that do not import the parser, so they stay ordinary helpers either way. `mail.mime` imports the MIME reader, a chunk of
 its own, and is lazy as `mail.parse` is ([Lazy](#lazy)).
 
 A server that sends the tree (`/api/messages/42/body` answering `mail.parse(html, options)` as JSON) is the
@@ -96,12 +96,15 @@ schemes](#colour-schemes)).
   custom tag) is a `span`, as the browser renders one.
 - **Each tag's own attributes**, values checked: `href` on links, `src`, `alt`, `width`, `height` on images,
   `colspan`, `rowspan` on cells, `role="presentation"` (or `none`) on tables, which email builders write on
-  layout tables so a screen reader does not read them as data, and `dir`, `lang`, `title` everywhere. No other
-  `role` is kept. No `class`, no `style` attribute (its declarations are in the element's `style`), no
-  handler.
+  layout tables so a screen reader does not read them as data, and `dir`, `lang`, `title` everywhere but in
+  links. No other `role` is kept. No `class`, no `style` attribute (its declarations are in the element's
+  `style`), no handler.
 - **Links**: `http:`, `https:`, `mailto:` and `tel:`, normalized; anything else loses its `href`. Every link
   opens in a new tab with `rel="noopener noreferrer"`. A `#fragment` link keeps its `href` only when the
-  email has its target, which keeps its id, written `mail-…`.
+  email has its target, which keeps its id, written `mail-…`. A link's `title` is its target (its normalized
+  `href`), never the email's: a title the email writes on a link, or on anything inside one, is left out, since
+  readers take a link's tooltip for where it goes. An in-email link has none. `mail.plain`'s links have their
+  href as their title too.
 - **Images**: as the options say. `data:` images only as base64 PNG, JPEG, GIF, WebP or AVIF, never SVG.
   An image of at most 1 × 1 pixel (`width` and `height`, as attributes or CSS) is left out, whatever the
   options: it shows nothing, and what it is for is telling the sender when the email was opened.
@@ -350,7 +353,7 @@ when the message is encrypted or signed. It runs in the browser, on a server (No
 | Field | |
 | --- | --- |
 | `parts` | what to show, in reading order (below) |
-| `attachments` | every part that is not shown: `id`, `filename` (made safe), `originalFilename` (as sent, for display only, never for saving), `contentType` (as declared, lowercased, not trusted), `disposition`, `kind`, `contentId`, `size` (decoded), `ref`, `protection` |
+| `attachments` | every part that is not shown: `id`, `filename` (made safe), `originalFilename` (as sent, for display only, never for saving), `contentType` (as declared, lowercased, not trusted), `disposition`, `kind`, `contentId`, `size` (decoded), `ref`, `protection`, `risk` ([`mail.fileRisk`](#mailfileriskfilename) of `filename`) |
 | `calendar` | each `text/calendar` part (iMIP invitations): `part`, `method`, `text` and the `attachment` that saves it. The text is for an iCalendar parser, never HTML |
 | `headers` | the headers to show: `subject`, `from`, `sender`, `replyTo`, `to`, `cc`, `date`, `messageId`, `inReplyTo`, `references`, `list` (List-Id, List-Unsubscribe, List-Unsubscribe-Post), `autocrypt`, `raw` (every field, unfolded, not decoded) |
 | `outer` | the headers as transported; the same as `headers` unless protected headers apply ([below](#encrypted-and-signed-mail)) |
@@ -874,7 +877,135 @@ ciphertext only when the reader opens it.
 ## `mail.text(node)` and `mail.links(body)`
 
 `mail.text` is the text of a body or node, blocks separated by newlines, hidden content left out: for
-previews and search snippets. `mail.links` is every link with its text, in order.
+previews and search snippets. `mail.links` is every link with its text, in order, each checked as
+[`mail.checkLink`](#links-and-attachments-that-may-not-be-what-they-say) checks it: `{ href, text, host, shown,
+flags }` (`LinkInfo`).
+
+## Links and attachments that may not be what they say
+
+A phishing mail shows one thing and links to another: `paypal.com` in the text, `paypal.com.evil.example` in the
+href; a button whose tooltip says `https://paypal.com/`. The library reads what can be read from the message alone,
+and gives the app a place to act before a link opens. What the app shows (a warning, a confirmation, the real host)
+is the app's.
+
+### `mail.checkLink(href, text)`
+
+```ts
+mail.checkLink('https://click.mailer.example.net/t/1', 'example.com')
+// { href: 'https://click.mailer.example.net/t/1', text: 'example.com',
+//   host: 'click.mailer.example.net', shown: 'example.com', flags: ['host-mismatch'] }
+```
+
+A pure function (`LinkCheck`, JSON-shaped):
+
+| Field | |
+| --- | --- |
+| `href`, `text` | as given |
+| `host` | an `http:`/`https:` link's host as the URL standard writes it: lowercase ASCII, punycode for an internationalized name, `[…]` for IPv6; `null` for `mailto:`, `tel:` and in-email links |
+| `shown` | what the text claims to be, in the same form: for a web link, the host of the first name in the text that is not the link's host (else of the first name); for a `mailto:` link, the first address in the text it does not write to (else the first address); `null` when the text names nothing |
+| `flags` | what is worth a second look, in this order; empty for an unremarkable link |
+
+| Flag | |
+| --- | --- |
+| `host-mismatch` | a web link whose text names a host (a URL, a `www.` name, a `name.tld`, an email address's domain) that is not the link's host |
+| `address-mismatch` | a `mailto:` link whose text holds an address it does not write to |
+| `userinfo` | a web link with a user name or password before its host: `https://paypal.com@evil.example/` goes to `evil.example` |
+| `ip` | a web link to an IP address (IPv4 in any form the URL parser reads, `http://0x7f.1/` included, or IPv6) |
+| `idn` | a web link to an internationalized host (an `xn--` label), each label in one script: normal in many countries |
+| `homograph` | the same, with a label that mixes Latin, Greek, Cyrillic or Armenian letters (`pаypal.com` with a Cyrillic `а`), or is all Cyrillic letters that look Latin under a TLD that is not Cyrillic (`аррӏе.com`). Never together with `idn` |
+
+What the text names is read the way a reader reads it, and only what reads as a host counts:
+
+- a URL with a scheme (`https://paypal.com/login`: its host; a name before an `@` in it too, as a reader reads it),
+  a `www.` name (`www.paypal.com`), an email address (its domain), and a bare `name.tld` only with a known TLD
+  written in lowercase (or all in capitals, `PAYPAL.COM`): the country codes, the common generic TLDs and those phishing uses most, and the Cyrillic
+  and Greek ones. So `e.g.`, `v1.2`, `file.txt`, `Hello.World`, `Node.js`, `README.md`, `setup.py`, `report.zip`
+  and a sentence run together at a full stop name no host. A path or a query is not read for names
+  (`evil.example/paypal.com` names `evil.example`).
+- Invisible characters (zero-width ones, bidirectional controls, the soft hyphen, variation selectors) are ignored,
+  so `pay&#8203;pal.com` is `paypal.com`; fullwidth letters and the dots IDNA reads as `.` (`。`) are read as IDNA
+  reads them.
+- Hosts are the same site when they are equal after IDNA's ASCII form and without a leading `www.`, or when one is a
+  subdomain of the other on a label boundary: `paypal.com` in the text matches `www.paypal.com` and
+  `login.paypal.com`, not `paypal.com.evil.example` nor `notpaypal.com`. There is no public suffix list.
+- At most the first 4,096 characters of the text and 32 names in it are read: linear, a megabyte of text in a few
+  milliseconds.
+
+A link through a newsletter's click tracker whose text is a URL is flagged (`example.com` linking to
+`click.mailer.example.net`): that is what the check is for, and it cannot tell a tracker from a phishing host. A
+link whose text names nothing (`Shop now`, `Read more`) is not.
+
+`mail.links(body)` gives each link of a body with this check, from the text the reader sees: `text` is
+`mail.text`'s, and the check reads it without what the email's own styles keep from being seen though it is laid
+out, a font size of zero (a relative size inside it stays zero), a transparent colour, `opacity: 0`. A box of no
+width or height that clips its content is still read: whether it hides its text depends on the layout (an inline
+box ignores its width and height), and text wrongly taken for hidden would go unchecked. So `pay<span style="font-size:0">-x</span>pal.com` linking to `pay-xpal.com` is read as
+`paypal.com`, which is what a reader sees, and flagged.
+
+### The `mail-link` event
+
+`<mail-body>` reports each link of the email the reader activates as a `mail-link` event: a `CustomEvent` that
+bubbles from its root and is cancelable, its `detail` the link checked (`LinkInfo`: `href`, `text`, `host`,
+`shown`, `flags`, as `mail.links` gives them). A handler that calls `$event.preventDefault()` keeps the link from
+opening; otherwise it opens as before, in a new tab.
+
+```html
+<main data-sn-state="{ held: /** @type {LinkInfo | null} */ (null) }">
+  <mail-body data-sn-with="{ body }"
+    data-sn-on-mail-link="$event.detail.flags.length && $event.preventDefault(); held = $event.detail.flags.length ? $event.detail : null"></mail-body>
+  <p role="status"><template data-sn-if="held">This link goes to <b data-sn-text="held.host"></b>, not to <b data-sn-text="held.shown"></b>.</template></p>
+</main>
+```
+
+- On the tag, `$event.detail` is typed (`<mail-body>` declares the event). It also reaches every element around it
+  that handles it (`data-sn-on-mail-link` on a `<div>` around the reader), inner first, until a handler cancels it;
+  there `$event` is not typed by the component.
+- An activation is a click (with any modifier: Ctrl or Cmd for a new tab, Shift for a window), Enter on a focused
+  link (which is a click), and a middle click (`auxclick`). Cancelling stops each of them. Opening the link after a
+  warning is the app's: `window.open(detail.href, '_blank', 'noopener,noreferrer')` in an action.
+- The check is made from the tree's node of the link the reader activated, never from the page's elements: the
+  script builder keeps each link's node, and the template rendering finds it by the order of the email's links.
+- No event for an in-email link (`#mail-…`), which moves within the email; for a use that fills the `link` slot,
+  whose links are the app's own; for an `image` fill's own links; nor for a body known at build time (a `file:`
+  email), whose page runs no script.
+- What the browser does without a click is not seen: "Open link in new tab" from the context menu, dragging a link
+  out, copying its address. A link's title showing its target is the help there.
+- Its cost: the check and the text it reads come with `<mail-body>`'s script, about 4.4 kB gzip (the components of a
+  page that renders a tree from an API went from 3.3 to 7.6 kB). Nothing is computed until a link is activated, so a
+  body builds as fast as before.
+
+### `mail.fileRisk(filename)`
+
+What opening an attachment may do, by the last extension of its name (case, invisible characters and trailing dots
+and spaces ignored, as Windows ignores them; `invoice.pdf.exe` is a program): `mail.mime` puts the same value on
+each attachment as `risk`.
+
+| Value | Extensions |
+| --- | --- |
+| `'program'` | what runs, installs or mounts when opened: `exe`, `scr`, `com`, `pif`, `bat`, `cmd`, `msi`, `msix`, `appx`, `ps1`, `vbs`, `js`, `jse`, `wsf`, `hta`, `jar`, `lnk`, `reg`, `cpl`, `dll`, `scf`, `chm`, `sh`, `command`, `app`, `dmg`, `pkg`, `apk`, `ipa`, `deb`, `rpm`, `iso`, `img`, `vhd`, `vhdx` and the like |
+| `'page'` | a page that opens in the browser from a local file, where it can show a fake sign-in form, or a link file: `html`, `htm`, `xhtml`, `shtml`, `mht`, `mhtml`, `svg`, `url`, `webloc` |
+| `'macro'` | an office file that runs code: `docm`, `dotm`, `xlsm`, `xltm`, `xlsb`, `xlam`, `xll`, `pptm`, `potm`, `ppam`, `ppsm`, OneNote's `one`, Excel's `iqy` and `slk` |
+| `null` | anything else (`pdf`, `docx`, `xlsx`, `zip`, images), and a name without an extension |
+
+It reads the name only: a `null` is no promise that a file is harmless (an archive holds what it holds), and the
+type an attachment declares says nothing either.
+
+### What this does not catch
+
+- Text that names no host: `Log in to your account` linking anywhere is unremarkable to the check, and so is a
+  lookalike written in ASCII (`rnicrosoft.com`, `paypa1.com`) when the link goes where its text says.
+- Images of text: a button drawn as a picture of `paypal.com` has no text to compare.
+- A bare `name.tld` under a TLD it does not know (`.example`, the newer generic ones), with a capitalized TLD
+  (`Paypal.Com`; all capitals, `PAYPAL.COM`, are read), or under a Chinese, Japanese or Thai TLD; with a scheme or
+  `www.` they are read.
+- Hidden text beyond what the styles above say: text the colour of its background, moved out of its box
+  (`text-indent`), shrunk to a pixel, or overlapped by negative spacing is read as shown. Hiding a separator that
+  way can still split or join a name.
+- A host shown truthfully that misleads by its shape (`paypal.com.evil.example` in the text, linking there) is not
+  flagged, and neither are the lookalike scripts it does not list (Cherokee, mixed CJK) or whole-script lookalikes
+  in Greek.
+- No reputation, no lookups: nothing is fetched, no list of known phishing hosts is consulted, and a redirect at the
+  target (an open redirect on a trusted host) is not followed.
 
 ## The reader's width: `<mail-width>`
 
@@ -910,7 +1041,9 @@ before the second replaces it. Waiting costs under a frame: `<mail-width>` repor
 `<mail-body>` picks one of two ways to render each use, and the build ships only the one it picks:
 
 - **Templates**, when the build knows the email (a `file:` resource: the page gets plain HTML, no
-  JavaScript), when the use fills the `link` or `image` slot, or when it passes `templates: true`.
+  JavaScript), when the use fills the `link` or `image` slot, or when it passes `templates: true`. In the browser
+  (an `image` fill or `templates: true` without a `link` fill) a small script beside them reports the links the
+  reader activates ([the `mail-link` event](#the-mail-link-event)).
 - **A script builder** otherwise, which is every email that arrives from an API without slot fills. It
   creates the elements with `createElement`, `setAttribute` and `style.setProperty`, with the same checks as
   `data-sn-attr` and `data-sn-style` (sinter's `attrAllowed` and `styleAllowed`), and it never writes HTML.
@@ -977,8 +1110,9 @@ isolated frame is parsed, laid out and painted in another process. The page with
 JavaScript (55 kB with `<mail-warm>`), the one with DOMPurify 26 kB. How it was measured, and what else was
 tried: [docs/proposals/html-from-api.md](proposals/html-from-api.md) (`bench/html.mjs`).
 
-A tree parsed on the server is still the cheapest for the browser: the page ships no parser (about 15 kB gzip
-of JavaScript in total) and only builds the elements.
+A tree parsed on the server is still the cheapest for the browser: the page ships no parser (about 20 kB gzip
+of JavaScript in total, 4.4 kB of it the link check and the [`mail-link` event](#the-mail-link-event)) and only
+builds the elements. The page measurements above were made before the link check.
 
 ## Long messages
 
@@ -999,7 +1133,9 @@ is deprecated: it gives the body back as it is, and will be removed; drop the ca
 ```
 
 `<slot></slot>` in the link's fill is the link's content. A fill that writes the element itself drops its
-styles unless it binds them (`$slot.node.style`).
+styles unless it binds them (`$slot.node.style`). A use that fills `link` gets no `mail-link` event: its links
+are the app's, which can check each one itself (`mail.checkLink($slot.node.attrs.href, mail.text($slot.node))`).
+The email's own links carry `data-mail-link` (an attribute the email cannot write), for the app's CSS.
 
 ## Content Security Policy
 
@@ -1021,6 +1157,9 @@ What `mail.parse` guarantees, whatever the email:
   sinter's runtime checks every URL it sets once more.
 - **Nothing loads without your consent.** Remote images only under `'allow'` or through your proxy; no
   CSS `url()`, `@import` or `@font-face`; no other element that loads.
+- **A link's tooltip is its target.** Its `title` is its `href`, never one the email wrote on it or inside it.
+  Comparing what a link's text claims with where it goes is `mail.checkLink`'s and the `mail-link` event's, for
+  the app to act on ([Links and attachments that may not be what they say](#links-and-attachments-that-may-not-be-what-they-say)).
 - **Nothing reaches outside the email's box.** No `position` or negative margins; the `mail-box` clips what
   still would paint outside it (a tall child of a `height: 0` box, a huge glyph on a `line-height: 0` line,
   a too-wide right float or `dir="rtl"` table, an outside list marker, text run back by negative
