@@ -85,7 +85,7 @@ function styled(n: El, tag: Tag): HTMLElement {
 /** a new element of `tag` with the style `style` */
 function fresh(style: Style, tag: Tag): HTMLElement {
   const e = doc.createElement(tag);
-  if (tag === 'a') { e.setAttribute('target', '_blank'); e.setAttribute('rel', 'noopener noreferrer'); }
+  if (tag === 'a') { e.setAttribute('target', '_blank'); e.setAttribute('rel', 'noopener noreferrer'); e.setAttribute('data-mail-link', ''); }
   // the properties the tag binds, in its component's order: the tree's own order when that is the same (parse.ts
   // writes them so), else the table's
   const s = style as Record<string, unknown>, st = e.style, order = ORDER[tag];
@@ -96,9 +96,15 @@ function fresh(style: Style, tag: Tag): HTMLElement {
   return e;
 }
 
+/** each link built, by its element: the tree's node it was built from, which <mail-view> checks when it is clicked */
+const nodeOf = new WeakMap<object, El>();
+/** the tree's node a link element of a build was built from, if it is one */
+export const linkNode = (e: object): El | undefined => nodeOf.get(e);
+
 /** the element of `n` as `tag` (a key of TAGS): its attributes, its style, its parts */
 function open(n: El, tag: Tag): HTMLElement {
   const e = styled(n, tag);
+  if (tag === 'a') nodeOf.set(e, n);
   // the attributes it has that the tag may have (an element has two or three of its tag's dozen)
   const a = n.attrs as Record<string, unknown>, allowed = ATTRS[tag];
   for (const k in a) {

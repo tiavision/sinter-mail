@@ -495,8 +495,8 @@ describe('headers and attachments', () => {
     const m = mime(s);
     expect(m.attachments).toEqual([
       { id: '1.2', filename: 'evilfdp.exe', originalFilename: '../evilfdp.exe', contentType: 'application/octet-stream', disposition: 'attachment',
-        kind: 'file', contentId: 'x@y', size: 4, ref: m.attachments[0]!.ref, protection: { encrypted: false, signed: null } },
-      expect.objectContaining({ id: '1.3', filename: '_CON.txt', disposition: 'attachment', size: 1 })]);
+        kind: 'file', contentId: 'x@y', size: 4, ref: m.attachments[0]!.ref, protection: { encrypted: false, signed: null }, risk: 'program' },
+      expect.objectContaining({ id: '1.3', filename: '_CON.txt', disposition: 'attachment', size: 1, risk: null })]);
     expect([...refBytes(s, m.attachments[0]!.ref)]).toEqual([0, 1, 2, 3]);
   });
 });
@@ -670,7 +670,7 @@ describe('purity and laziness', () => {
   test('`./mime` exports `read` and `cutMessage` only (and types); the package exports neither the reader\'s internals nor the cache', async () => {
     expect(Object.keys(await import('../sinter/mime/index.js')).sort()).toEqual(['cutMessage', 'read']);
     const pkg = await import('../sinter/index.js');
-    expect(Object.keys(pkg).sort()).toEqual(['bytes', 'cut', 'forget', 'imageType', 'links', 'mime', 'parse', 'plain', 'progressive', 'text', 'unquoted']);
+    expect(Object.keys(pkg).sort()).toEqual(['bytes', 'checkLink', 'cut', 'fileRisk', 'forget', 'imageType', 'links', 'mime', 'parse', 'plain', 'progressive', 'text', 'unquoted']);
     expect(Object.keys(pkg.mime)).toEqual(['clear']);
   });
 

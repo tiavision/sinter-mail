@@ -6,7 +6,8 @@ import type { Element, Node } from '../sinter/sinter.types.js';
 
 const t = (value: string): Node => ({ type: 'text', value });
 const p = (...children: Node[]): Element => ({ type: 'element', tag: 'p', attrs: {}, style: { 'white-space': 'pre-wrap' }, children });
-const a = (href: string, value: string): Element => ({ type: 'element', tag: 'a', attrs: { href }, style: {}, children: [t(value)] });
+// a link carries its target as its title, as mail.parse gives one
+const a = (href: string, value: string): Element => ({ type: 'element', tag: 'a', attrs: { title: href, href }, style: {}, children: [t(value)] });
 const quote = (...children: Node[]): Element => ({ type: 'element', tag: 'blockquote', attrs: {}, style: {}, part: 'quote', children });
 const sig = (...children: Node[]): Element => ({ type: 'element', tag: 'div', attrs: {}, style: {}, part: 'signature', children });
 const body = (...children: Node[]) => ({ type: 'body', style: {}, children, images: { origins: [] } });

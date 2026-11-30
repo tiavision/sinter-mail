@@ -18,7 +18,12 @@
   <img>, each fill reading the element as $slot.node (its attrs, style and, for a link, children through
   <slot></slot>). Without a fill a link opens in a new tab (rel="noopener noreferrer"); an image is a plain
   <img> that keeps its box when the parse left its src out.
+  Without a `link` fill, a link of the email the reader activates (a click, with any modifier, Enter, a middle click)
+  is reported as a `mail-link` event from the root, bubbling and cancelable, its detail the link checked
+  (mail.checkLink: `href`, `text`, `host`, `shown`, `flags`); a handler that calls `$event.preventDefault()` keeps the
+  link from opening: `<div data-sn-on-mail-link="…">` around it, or on the tag. Not for in-email `#mail-…` links, nor
+  for a body known at build time, which runs no script.
   An email written for a white page (`body.light`: colours of its own, nothing saying they work on a dark one) puts
   `mail-light` on the root, for the app's dark mode: mail.css gives it a light canvas.
 -->
-<template data-sn-props="{ body?: Body | null; templates?: boolean; link: Slot<{ node: Element }>; image: Slot<{ node: Element }> }"><template data-sn-if="($build && (!!body || !body)) || $slots.link || $slots.image || !!templates"><mail-tree data-sn-with="{ body }"></mail-tree></template><template data-sn-else><mail-view data-sn-with="{ body }"></mail-view></template></template>
+<template data-sn-props="{ body?: Body | null; templates?: boolean; link: Slot<{ node: Element }>; image: Slot<{ node: Element }> }" data-sn-emits="{ 'mail-link': LinkInfo }"><template data-sn-if="($build && (!!body || !body)) || $slots.link"><mail-tree data-sn-with="{ body }"></mail-tree></template><template data-sn-else><template data-sn-if="$slots.image || !!templates"><mail-live data-sn-with="{ body }"></mail-live></template><template data-sn-else><mail-view data-sn-with="{ body }"></mail-view></template></template></template>

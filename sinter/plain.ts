@@ -1,6 +1,7 @@
 // `mail.plain(text, options)`: a plain-text body to the tree of sinter.types.ts, the one mail.parse returns for
 // HTML, so <mail-body> renders both. Paragraphs keep their lines and spacing (`white-space: pre-wrap`), `>` quotes
-// become nested blockquotes, the signature after `-- ` a div, and URLs and emails links (autolink.ts, GFM's rules).
+// become nested blockquotes, the signature after `-- ` a div, and URLs and emails links (autolink.ts, GFM's rules),
+// each with its target as its title, as mail.parse gives a link.
 //
 // This module imports no parser (nothing from sinter/parser or parse.ts), so mail.plain stays an ordinary helper
 // when an app makes the package lazy: it renders early and folds at build time. Pure, with no globals beyond the
@@ -100,7 +101,7 @@ function blocks(input: readonly Line[]): Node[] {
     const pieces = autolink(para.join('\n'), links);
     for (const p of pieces) if (typeof p !== 'string') links--;
     const children: Node[] = pieces.map((p) =>
-      typeof p === 'string' ? { type: 'text', value: p } : element('a', [{ type: 'text', value: p.text }], { attrs: { href: p.href } }));
+      typeof p === 'string' ? { type: 'text', value: p } : element('a', [{ type: 'text', value: p.text }], { attrs: { title: p.href, href: p.href } }));
     stack[stack.length - 1]!.push(element('p', children, { style: { 'white-space': 'pre-wrap' } }));
     para = [];
   };

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>@tiavision/sinter-mail: links checked before they open</title>
+</head>
+<body>
+  <!-- A link the reader activates is reported as `mail-link`, its detail the link checked: a handler that cancels it
+       keeps the link from opening (here, any link with a flag, whose target is kept to show a warning). On an element
+       around <mail-body>, or on its tag. -->
+  <sn-resource name="message" src="/api/message" type="Body"></sn-resource>
+  <main data-sn-state="{ held: /** @type {LinkInfo | null} */ (null) }" data-sn-on-mail-link="$event.detail.flags.length && $event.preventDefault(); held = $event.detail.flags.length ? $event.detail : null">
+    <mail-body id="message" data-sn-with="{ body: message }"></mail-body>
+    <mail-body id="templates" data-sn-with="{ body: message, templates: true }" data-sn-on-mail-link="$event.detail.flags.includes('userinfo') && $event.preventDefault()"></mail-body>
+    <p role="status"><template data-sn-if="held">This link goes to <span data-sn-text="held.host"></span>, not to <span data-sn-text="held.shown"></span>.</template></p>
+    <ul>
+      <template data-sn-for="l in mail.links(message)"><li><span data-sn-text="l.href"></span> <span data-sn-text="l.flags.join(', ')"></span></li></template>
+    </ul>
+  </main>
+</body>
+</html>

@@ -220,6 +220,8 @@ interface Context {
   started: Set<RawElement>;
   /** some element of the body is one of Outlook's markers (scan): otherwise no list is searched for one */
   outlook: boolean;
+  /** the links the element being read is inside: a title in one is left out */
+  links: number;
 }
 
 function build(html: string, o: Options): Body {
@@ -227,7 +229,7 @@ function build(html: string, o: Options): Body {
   if (o.legacyDisplay) legacyDisplay(root);
   const { styles, colorScheme, dark, darkStyles } = resolve(root, { media: o.media });
   const body = root.children.find((n): n is RawElement => n.type === 'element' && n.tag === 'body');
-  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, darkStyles, projected: new Map(), quoted: false, started: new Set(), outlook: false };
+  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, darkStyles, projected: new Map(), quoted: false, started: new Set(), outlook: false, links: 0 };
   if (body) scan(body, cx);
   const children = body ? nodes(body, 'body', cx) : [];
   // the body's style is the root's: its text properties and its background, the <html> element's under it
@@ -426,6 +428,8 @@ function element(el: RawElement, cx: Context): Element | null {
   for (let i = 0; !some && i < el.attrs.length; i++) some = allowed!.has(el.attrs[i][0]);
   if (some) {
     for (const name of ATTRS[tag]) {
+      // a link's title is its target (below), never the email's: a tooltip readers take for where a link goes
+      if (name === 'title' && (tag === 'a' || cx.links)) continue;
       const raw = attr(el, name);
       if (raw === null) continue;
       const v = attribute(tag, name, raw, cx);
@@ -446,7 +450,19 @@ function element(el: RawElement, cx: Context): Element | null {
     if (pixel(style)) return null;
     image(el, attrs, cx);
   }
-  const out: Element = { type: 'element', tag, attrs: F(attrs), style, children: info.void ? NO_CHILDREN() : nodes(el, tag, cx) };
+  let kept = attrs;
+  if (tag === 'a') {
+    const href = attrs.href;
+    // the link's real target as its title, in the tag's order of attributes
+    if (href !== undefined && !href.startsWith('#')) {
+      kept = {};
+      for (const k of ATTRS.a) { const v = k === 'title' ? href : attrs[k]; if (v !== undefined) kept[k] = v; }
+    }
+    cx.links++;
+  }
+  const children = info.void ? NO_CHILDREN() : nodes(el, tag, cx);
+  if (tag === 'a') cx.links--;
+  const out: Element = { type: 'element', tag, attrs: F(kept), style, children };
   const dark = cx.darkStyles.get(el);
   if (dark) {
     // only what the tag binds, as its style; shared per resolved style and tag as projected() shares the style
