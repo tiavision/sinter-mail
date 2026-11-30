@@ -50,7 +50,7 @@ const GENERIC = new Set((
   'group global social studio design ltd inc llc finance bank money pay capital credit loan loans insurance health ' +
   'security win bid men date review trade party science racing accountant faith cricket stream download gdn kim rest ' +
   'bar cyou cfd sbs quest buzz monster lol mom beauty hair skin makeup boats autos yachts host hosting domains ' +
-  'website tokyo london nyc berlin paris').split(' '));
+  'tokyo london nyc berlin paris').split(' '));
 
 /**
  * Internationalized TLDs a bare `name.tld` is read with, in scripts written with spaces between words: Cyrillic and
@@ -59,9 +59,14 @@ const GENERIC = new Set((
  */
 const IDN_TLDS = new Set(['рф', 'рус', 'укр', 'бел', 'срб', 'қаз', 'мкд', 'мон', 'бг', 'ею', 'ελ', 'ευ']);
 
-/** whether `tld`, as written, ends a bare `name.tld` in text: a known TLD in lowercase (`Hello.World` is no host) */
-function bareTld(tld: string): boolean {
+/**
+ * Whether `tld`, as written, ends the bare `name.tld` `run` in text: a known TLD in lowercase, or in capitals when the
+ * whole name is (`PAYPAL.COM`). Not a capitalized one: `Hello.World` is no host, and `soon.In` is two sentences
+ * without a space between them.
+ */
+function bareTld(tld: string, run: string): boolean {
   if (/^[a-z]+$/.test(tld)) return CC.has(tld) || GENERIC.has(tld);
+  if (/^[A-Z]+$/.test(tld) && run === run.toUpperCase()) { const t = tld.toLowerCase(); return CC.has(t) || GENERIC.has(t); }
   return IDN_TLDS.has(tld) || /^xn--[a-z0-9-]+$/.test(tld);
 }
 
@@ -87,7 +92,7 @@ function bareHost(run: string): string | null {
   if (!labelsOk(run)) return null;
   const labels = run.split('.');
   const www = /^www$/i.test(labels[0]!);
-  if (www ? labels.length < 3 : !bareTld(labels[labels.length - 1]!)) return null;
+  if (www ? labels.length < 3 : !bareTld(labels[labels.length - 1]!, run)) return null;
   return hostOf(run);
 }
 
@@ -139,8 +144,11 @@ function names(text: string): Names {
   return out;
 }
 
-/** a host without a leading `www.` (when a name is left after it) */
-const bare = (h: string) => (h.startsWith('www.') && h.indexOf('.', 4) > 0 ? h.slice(4) : h);
+/** a host without a trailing dot (a fully qualified name) and a leading `www.` (when a name is left after it) */
+function bare(h: string): string {
+  if (h.endsWith('.')) h = h.slice(0, -1);
+  return h.startsWith('www.') && h.indexOf('.', 4) > 0 ? h.slice(4) : h;
+}
 
 /** whether the text's host `a` and the link's host `b` are the same site: equal, or one a subdomain of the other */
 function related(a: string, b: string): boolean {
@@ -187,7 +195,7 @@ function mailtoAddresses(u: URL): string[] {
 /**
  * A link checked: its host, what its text claims (`shown`), and what is worth a second look (`flags`, LinkFlag's list).
  * `href` as the tree keeps it (an absolute `http:`, `https:`, `mailto:` or `tel:` URL, or an in-email `#mail-…`);
- * `text` what the reader sees of the link (mail.links gives it). Invisible characters in the text are ignored,
+ * `text` what the reader sees of the link (mail.links passes the text the email shows). Invisible characters are ignored,
  * fullwidth forms and IDNA's dots read as ASCII, and only the first MAX_TEXT characters are read. Hosts compare after
  * IDNA's ASCII form and without a leading `www.`; a subdomain matches its parent either way (`paypal.com` and
  * `login.paypal.com`), with no public suffix list: `paypal.com.evil.example` is another host. Pure, and linear in the

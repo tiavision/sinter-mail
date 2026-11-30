@@ -62,13 +62,14 @@ const RELATIVE = /(?:em|ex|ch|cap|ic|lh|%)$|^(?:smaller|larger)$/i;
 /** a colour that paints nothing, as the cascade writes it: `transparent`, or an alpha of zero */
 const CLEAR = /^transparent$|^#(?:[\da-f]{3}0|[\da-f]{6}00)$|^(?:rgba|hsla)\([^)]*,\s*0\)$/;
 
-/** whether an element's own style hides it and all it holds: no opacity, or a box of no size that clips its content */
+/**
+ * Whether an element's own style hides it and all it holds: no opacity. Not a box of no size that clips its content:
+ * whether that hides the text depends on the layout (width, height and overflow do nothing on an inline box, a
+ * min-width or min-height overrides them, a table cell grows to its content), and text taken for hidden while the
+ * reader sees it would go unchecked, which is worse than a hidden separator that is read.
+ */
 function hides(st: Style): boolean {
-  if (st.opacity !== undefined && ZERO.test(st.opacity)) return true;
-  const o = st.overflow;
-  if (o !== 'hidden' && o !== 'clip') return false;
-  const z = (v: string | undefined) => v !== undefined && ZERO.test(v);
-  return z(st.height) || z(st['max-height']) || z(st.width) || z(st['max-width']);
+  return st.opacity !== undefined && ZERO.test(st.opacity);
 }
 
 /** what keeps an element's text from being seen, inherited: a font size of zero, a colour that paints nothing */
@@ -85,7 +86,7 @@ function unseen(st: Style, parent: Unseen): Unseen {
 
 /**
  * The text as a reader sees it; with `shown`, without what the email's styles keep from being seen though it is laid
- * out (a font size of zero, a transparent colour, no opacity, a clipped box of no size): what a link's text claims, for
+ * out (a font size of zero, a transparent colour, no opacity): what a link's text claims, for
  * mail.checkLink, so that a hidden separator (`pay<span style="font-size:0">-x</span>pal.com`) does not split a name.
  */
 export function textOf(node: Node | Body | null | undefined, shown: boolean): string {

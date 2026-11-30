@@ -123,8 +123,21 @@ plaintexts they hold. See [whole messages](docs/mail.md#whole-messages-mailmimeb
 
 ```js
 mail.text(body)   // the text, blocks separated by newlines
-mail.links(body)  // every link with its text
+mail.links(body)  // every link with its text, checked as mail.checkLink checks it
 ```
+
+**Links that may not be what they say**
+
+```html
+<mail-body data-sn-with="{ body }" data-sn-on-mail-link="$event.detail.flags.length && $event.preventDefault()"></mail-body>
+```
+
+`mail.checkLink(href, text)` compares a link's target with what its text claims: `host`, `shown`, and `flags` such
+as `host-mismatch` (the text names another site), `userinfo`, `ip`, `homograph`. `<mail-body>` reports each link
+the reader opens as a cancelable `mail-link` event carrying that check, in both renderings; a link's title is its
+real target, never the email's own. `mail.fileRisk(filename)` (and `risk` on `mail.mime`'s attachments) says
+whether an attachment is a program, a page that opens in the browser, or an office file with macros. See [links and
+attachments that may not be what they say](docs/mail.md#links-and-attachments-that-may-not-be-what-they-say).
 
 An email from an API renders through a script builder that is about 7 times faster than templates, and never
 writes HTML; a use with slot fills, or `templates: true`, renders through templates. The build ships only the

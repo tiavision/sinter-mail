@@ -10,6 +10,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest';
 import { chromium, type Browser } from 'playwright';
 import sinter from '@tiaforge-ui/sinter/vite';
 import { parse } from '../sinter/parse.js';
+import { renderedLinks } from '../sinter/activate.js';
 import { app, el, newsletter, page, PKG } from './app.js';
 
 const CSP = "script-src 'self'; style-src 'self'; require-trusted-types-for 'script'";
@@ -86,7 +87,7 @@ test('the same tree gives the same DOM as <mail-body>, its anchors apart, under 
     const html = (id: string) => sorted(document.getElementById(id)!).replace(/<!--.*?-->/gs, '').replace(/<i hidden=""><\/i>/g, '').replace(/ id="[ab]"/, '').replace(/ data-sn(?:-\w+)?="[^"]*"/g, '');
     // which path each took: the templates leave their anchors' comments, the fast path none
     const comments = (id: string) => { let c = 0; const w = document.createTreeWalker(document.getElementById(id)!, NodeFilter.SHOW_COMMENT); while (w.nextNode()) c++; return c; };
-    return { a: html('a'), b: html('b'), n: document.querySelectorAll('#b > .mail-box *').length, ca: comments('a'), cb: comments('b') };
+    return { a: html('a'), b: html('b'), n: document.querySelectorAll('#b > .mail-box *').length, ca: comments('a'), cb: comments('b'), links: document.querySelectorAll('#a a[data-mail-link]').length };
   });
   let elements = 0;
   for (const [name, tree] of trees) {
@@ -97,6 +98,8 @@ test('the same tree gives the same DOM as <mail-body>, its anchors apart, under 
     // #a renders through the templates (`templates`), #b through the fast path
     if (r.n > 0) { expect(r.ca, name).toBeGreaterThan(0); expect(r.cb, name).toBe(0); }
     if (r.a !== r.b) { let i = 0; while (r.a[i] === r.b[i]) i++; expect(r.b.slice(Math.max(0, i - 150), i + 150), name).toBe(r.a.slice(Math.max(0, i - 150), i + 150)); }
+    // the templates' links are the ones renderedLinks lists (<mail-live> maps a click to the tree by it)
+    expect(r.links, name).toBe(renderedLinks(JSON.parse(tree)).length);
     elements += r.n;
   }
   expect(elements).toBeGreaterThan(2300);

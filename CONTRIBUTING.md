@@ -39,8 +39,9 @@ sinter/
     mail-width.html       public: the `media` that fits the reader's width, as an event (mail-width.ts beside it)
     mail-warm.html        public, opt-in: runs the parser on sample emails in idle time (mail-warm.ts beside it)
   mail.css                optional, exported: the browser defaults emails count on, .mail-light, .mail-scroll
-    internal/             generated from tags.ts: one component per tag, the dispatch, the table,
-                          <mail-tree> (templates) and <mail-view> (the script builder)
+    internal/             generated from tags.ts: one component per tag, the dispatch, the table; by hand:
+                          <mail-tree> (templates), <mail-live> (the same with a script that reports links) and
+                          <mail-view> (the script builder)
   sinter.types.ts         the tree's types: what apps and the components name
   tags.ts                 the tag table: tags, their attributes, the properties each binds, what is dropped
   parse.ts                mail.parse: options, the tree from the raw document and the resolved styles
@@ -50,7 +51,9 @@ sinter/
   raw.ts                  the raw tree between the parser and the cascade
   plain.ts, autolink.ts   mail.plain, with GFM's autolinks
   tree.ts                 mail.text, mail.links, mail.unquoted (mail.progressive, deprecated)
+  link.ts                 mail.checkLink: a link's host, what its text claims, the flags; imports mime/punycode.ts only
   build.ts                the script builder: a tree as elements, for <mail-view>
+  activate.ts             the link a click activates, and the links the templates render: for the `mail-link` event
   warm.ts                 <mail-warm>'s sample emails
   mime.ts                 mail.mime, mail.mime.clear, mail.forget and mail.cut: options, validation, the last message; imports the reader by
                           its specifier
@@ -62,6 +65,8 @@ sinter/
     scan.ts               the entity scan: boundaries, ids, Refs, limits, one budget per call, problems
     headers.ts            header blocks, encoded words, parameters (RFC 2047, 2231, 6532)
     address.ts, date.ts   RFC 5322 addresses (with A-label comparison) and dates
+    punycode.ts           RFC 3492's decoding, imports nothing: address.ts's and link.ts's
+    risk.ts               mail.fileRisk, imports nothing: the attachments' `risk`, and an ordinary helper
     decode.ts, charset.ts transfer decoders and canonical line ends; charsets through TextDecoder
     filename.ts, magic.ts safe filenames; image types by magic number
     show.ts               choosing what to show: parts, attachments, inline sets, calendar, nested messages
@@ -105,8 +110,8 @@ docs/                     the guide and the proposals
   goes through `mail-node` as everywhere else.
 - **No whitespace between tags** in the generated components: whitespace in a component is text in the
   page, once per row, and would show in tables and inline content.
-- **Pure helpers.** `mail.parse`, `mail.plain`, `mail.text` and `mail.links` use only the language's
-  globals and `URL`, and no module keeps state between calls, so sinter runs them at build time over a
+- **Pure helpers.** `mail.parse`, `mail.plain`, `mail.text`, `mail.links`, `mail.checkLink` and `mail.fileRisk`
+  use only the language's globals and `URL`, and no module keeps state between calls, so sinter runs them at build time over a
   `file:` email. `mail.parse` keeps its trees with sinter's `memo()`; its options are normalized to
   primitives first, so equal policies share a tree.
 - **The parser is behind its own specifier.** `parse.ts` imports the parser and the cascade as
@@ -131,7 +136,7 @@ docs/                     the guide and the proposals
 npm ci
 npx sinter check          # the fixture pages: compiled, type-checked, the library's rules
 npm run typecheck
-npm test                  # vitest: 827 tests, Chromium included
+npm test                  # vitest: 846 tests, Chromium included
 ```
 
 | Test | What it covers |
@@ -141,6 +146,7 @@ npm test                  # vitest: 827 tests, Chromium included
 | `test/css.browser.test.ts` | the cascade against Chromium's computed styles on email-like documents, at both widths |
 | `test/parse.test.ts` | mail.parse: what is kept, links, ids, images, options, the cache, the corpus's invariants, 35 attacks, emails that name what every object has (`<constructor>`) |
 | `test/plain.test.ts`, `test/tree.test.ts` | mail.plain and autolinks, mail.text and mail.links |
+| `test/link.test.ts` | mail.checkLink: each flag, the newsletter texts that must not raise one, invisible characters, bounded time; mail.links' check from the text the reader sees; mail.fileRisk and the attachments' `risk`; both fold |
 | `test/warm.test.ts` | `<mail-warm>`'s sample emails: three dialects, each with the parts of mail.parse it is there to run |
 | `test/components.test.ts` | the tag table, the types, the dispatch and the files agree; the generated files are current |
 | `test/check.test.ts` | `sinter check --strict` over the fixtures: no error, no warning |
@@ -155,6 +161,7 @@ npm test                  # vitest: 827 tests, Chromium included
 | `test/mime-corpus.test.ts` | the corpus loads and is well-formed; the generators are deterministic |
 | `test/mime-app.test.ts` | `fixtures/mime.html` built as an app builds it: the message folded at build time; with the package lazy, the reader a chunk of its own and `mail.bytes` without it |
 | `test/view.browser.test.ts` | `<mail-body>`'s script rendering against its templates in Chromium (the same DOM for the corpus and a hostile tree), and its colour schemes: dark styles applied where the root is shown dark, built again when the system's scheme changes |
+| `test/links.browser.test.ts` | the `mail-link` event in both renderings in Chromium: clicks, modified clicks, Enter and middle clicks reported from the tree, cancelled links not opened, none for in-email links, image fills' links and link fills; titles |
 | `test/browser.test.ts` | Chromium under `script-src 'self'; style-src 'self'; require-trusted-types-for 'script'`: no violation, the styles applied; the CSP a folded email needs; render time and size |
 
 ### The MIME corpus
