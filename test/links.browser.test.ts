@@ -143,8 +143,9 @@ test('a modified click, Enter and a middle click report the link too; a right cl
 test('without the page cancelling it, a link opens; cancelled, it does not', async () => {
   const p = await browser.newPage();
   const requested: string[] = [];
-  // what a new tab asks for (whether the network answers or not)
-  p.context().on('request', (r) => { if (r.url().startsWith('https:')) requested.push(r.url()); });
+  // the pages a new tab asks for (whether the network answers or not): navigations only, since what an opened page
+  // then loads is the site's own business when its answer comes from the network and not from the route below
+  p.context().on('request', (r) => { if (r.isNavigationRequest() && r.url().startsWith('https:')) requested.push(r.url()); });
   await p.context().route('https://**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: 'opened' }));
   await p.goto(url);
   await p.waitForSelector('#view .mail-box a');
