@@ -4,7 +4,7 @@
 // must then agree on every element, but for the differences listed in ACCEPTED, each with its reason.
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { chromium, type Browser } from 'playwright';
-import { resolveStyles } from '../sinter/css/index.js';
+import { expand, resolveStyles } from '../sinter/css/index.js';
 import { PROPERTIES } from '../sinter/tags.js';
 import type { RawElement } from '../sinter/raw.js';
 import type { Style } from '../sinter/sinter.types.js';
@@ -360,5 +360,58 @@ describe('fidelity against Chromium', () => {
   }
   test('every accepted difference is still one', () => {
     expect(ACCEPTED.map((a) => a.why).filter((w) => !used.has(w))).toEqual([]);
+  });
+});
+
+// The `background` shorthand's grammar against Chromium: a value is valid for one exactly where it is for the other
+// (an invalid one leaves the colour alone; a valid one sets it), and what the cascade keeps (the colour, the image
+// layers' positions and sizes in their normal form) computes to what the value computes to.
+describe('background values against Chromium', () => {
+  const VALUES = [
+    '#fff url(x.png) no-repeat center / cover', 'url(x.png)', 'red, url(x.png)', 'linear-gradient(#202124, #202124)', '#fff linear-gradient(#000, #000)',
+    'linear-gradient(#000, #000), url(x.png)', '-webkit-linear-gradient(top, #000, #000) repeat scroll', 'linear-gradient(#000, #000) no-repeat bottom / 100% 1px',
+    'url(x) center top 10px no-repeat fixed padding-box content-box', 'url(x) right 10px bottom 20% / 60px auto no-repeat', 'url(x) 30% 70%', 'url(x) -10px -5px',
+    'url(x) right 5px top', 'url(x) left bottom', 'url(x) 1em 0.5em / 2em auto', 'url(x) right center / contain', 'url(a), url(b) 0 0 / 10px repeat-y',
+    'none, url(x)', 'url(x) top right', 'url(x) bottom 5px right', 'url(x) center / 50%', 'url(x) 0 0 / auto 10px', 'url(x) repeat-x', 'url(x) space round',
+    'url("a b.png") border-box', 'url(x) / cover', 'url(x) 0 0 / cover 10px', 'url(x) center left 10px left', 'url(x) url(y)', 'url(x) border-box border-box border-box',
+    'red url(x), url(y)', 'url(x) no-repeat no-repeat no-repeat', 'url(x) left right', 'url(x) top bottom', 'url(x) 10px left', 'url(x) top 10px',
+    'url(x) center 10px top', 'url(x) left 10px 20px', 'url(x) 1px 2px 3px', 'url(x) 0 0 / -1px', 'url(x) fixed fixed', 'url(x) center / contain contain',
+    'transparent url(x)', 'url(x) 0 0/100% 100%', 'blurple', 'url(x) left 10px top 5px', 'url(x) right 5% bottom 5px',
+  ];
+  let browser: Browser;
+  beforeAll(async () => { browser = await chromium.launch(); });
+  afterAll(async () => { await browser?.close(); });
+  test('valid where Chromium accepts it, and the same colour, positions and sizes', async () => {
+    const p = await browser.newPage();
+    await p.setContent('<div id=x></div><div id=y></div>');
+    const mismatches: string[] = [];
+    for (const v of VALUES) {
+      const a = expand('background', v);
+      const ours = a && Object.fromEntries(a);
+      const r = await p.evaluate(([value, color, position, size]) => {
+        const x = document.getElementById('x')!, y = document.getElementById('y')!;
+        x.removeAttribute('style'); y.removeAttribute('style');
+        x.style.setProperty('background', value!);
+        const valid = x.style.getPropertyValue('background') !== '';
+        if (color) y.style.setProperty('background-color', color);
+        // as many layers (computed lists are as long as the images' list)
+        if (position) y.style.setProperty('background-image', position.split('|').map(() => 'none').join(', '));
+        if (position) y.style.setProperty('background-position', position.split('|').join(', '));
+        if (size) y.style.setProperty('background-size', size.split('|').join(', '));
+        const cx = getComputedStyle(x), cy = getComputedStyle(y);
+        // 0px is 0%: the same place
+        const zero = (s: string) => s.replace(/(^|[ ,])0px\b/g, '$10%');
+        return { valid, color: [cx.backgroundColor, cy.backgroundColor], position: [zero(cx.backgroundPosition), zero(cy.backgroundPosition)], size: [cx.backgroundSize, cy.backgroundSize] };
+      }, [v, ours?.['background-color'] ?? '', ours?.['background-position'] ?? '', ours?.['background-size'] ?? '']);
+      if (r.valid !== (ours !== null)) { mismatches.push(`${v}: valid in Chromium ${r.valid}, here ${ours !== null}`); continue; }
+      if (!ours) continue;
+      // a gradient of one opaque colour on top is kept as the colour: Chromium computes the colour under it
+      const solid = /^(-webkit-)?linear-gradient\(#(000|202124), #\2\)/.test(v) || v.startsWith('-webkit-linear-gradient(top, #000') || v.startsWith('#fff linear-gradient(#000');
+      if (!solid && r.color[0] !== r.color[1]) mismatches.push(`${v}: colour ${r.color.join(' vs ')}`);
+      if (r.position[0] !== r.position[1]) mismatches.push(`${v}: position ${r.position.join(' vs ')}`);
+      if (r.size[0] !== r.size[1]) mismatches.push(`${v}: size ${r.size.join(' vs ')}`);
+    }
+    expect(mismatches).toEqual([]);
+    await p.close();
   });
 });

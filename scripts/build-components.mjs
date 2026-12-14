@@ -20,7 +20,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TAGS, attrsOf } from '../sinter/tags.ts';
+import { BACKGROUND_DISPLAYS, TAGS, attrsOf } from '../sinter/tags.ts';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'sinter/components/internal');
@@ -43,15 +43,37 @@ function attrs(v, tag, id, extra = []) {
   const all = [...entries, ...extra];
   return all.length ? ` data-sn-attr="{ ${all.join(', ')} }"` : '';
 }
-/** `data-sn-style` for the element `v` of `tag`: the properties its tag binds */
+/** `data-sn-style` for the element `v` of `tag`: the properties its tag binds, and a background's host's two */
 function style(v, tag) {
-  const props = TAGS[tag].props;
-  return props.length ? ` data-sn-style="{ ${props.map((p) => `${key(p)}: ${read(`${v}.style`, p)}`).join(', ')} }"` : '';
+  const props = TAGS[tag].props.map((p) => `${key(p)}: ${read(`${v}.style`, p)}`);
+  if (TAGS[tag].background) props.push(...HOST);
+  return props.length ? ` data-sn-style="{ ${props.join(', ')} }"` : '';
 }
+
+// ── Background images ─────────────────────────────────────────────────────────────────────────────────
+// A host (a tag with `background` in tags.ts) draws its background as a decorative image under its content
+// (docs/proposals/background-images.md): `bg`, its background where it draws one, set by `data-sn-let` on the host.
+// The tree may arrive as JSON, so the host is checked here again: its display one that gives it a box (else the layer
+// would be placed against whatever is positioned outside the email), a `src` that is a string, and no dark background
+// (the templates show the light scheme's styles alone, and the colours follow the scheme: no image under them there).
+// Every style is bound on `bg`, never a constant (a constant style is written as an attribute, which `style-src 'self'`
+// blocks), and read from a fixed list of the layer's keys.
+
+/** the displays a host may draw with: an object lookup (`constructor` and the like are no `1`) */
+const DISPLAYS = `({ ${BACKGROUND_DISPLAYS.map((d) => `${d === '' ? "''" : key(d)}: 1`).join(', ')} })`;
+const LET = (v) => ` data-sn-let="{ display: ${v}.style.display ?? '', box: typeof display === 'string' && ${DISPLAYS}[display] === 1, bg: box && ${v}.darkBackground === undefined && typeof ${v}.background?.src === 'string' ? ${v}.background : null }"`;
+const HOST = ["position: bg ? 'relative' : null", "isolation: bg ? 'isolate' : null"];
+const on = (entries) => entries.map(([p, value]) => `${key(p)}: bg ? '${value}' : null`).join(', ');
+const FILL = [['position', 'absolute'], ['top', '0'], ['right', '0'], ['bottom', '0'], ['left', '0'], ['display', 'block']];
+const WRAPPER = on([...FILL, ['overflow', 'clip'], ['clip-path', 'inset(0)'], ['border-radius', 'inherit'], ['z-index', '-1'], ['pointer-events', 'none'], ['user-select', 'none'], ['-webkit-user-select', 'none']]);
+const LAYER_KEYS = ['left', 'right', 'top', 'bottom', 'width', 'height', 'translate', 'object-fit', 'object-position'];
+const IMAGE = `${on([['position', 'absolute'], ['display', 'block'], ['margin', '0'], ['border', '0'], ['padding', '0'], ['max-width', 'none'], ['max-height', 'none'], ['min-width', '0'], ['min-height', '0']])}, ${LAYER_KEYS.map((k) => { const r = IDENT.test(k) ? `bg.layer?.${k}` : `bg.layer?.['${k}']`; return `${key(k)}: typeof ${r} === 'string' ? ${r} : null`; }).join(', ')}`;
+/** the layer: a wrapper filling the host's padding box, under its content and clipped to it, holding the image and the overlay */
+const LAYER = `<template data-sn-if="bg"><span aria-hidden="true" data-sn-style="{ ${WRAPPER} }"><img alt="" data-sn-attr="{ src: bg.src, srcset: null }" data-sn-style="{ ${IMAGE} }"><template data-sn-if="typeof bg.overlay === 'string' && bg.overlay !== ''"><span data-sn-style="{ ${on(FILL)}, 'background-color': bg.overlay }"></span></template></span></template>`;
 /** `data-sn-class` for the parts, on the tags where they occur */
 const parts = (v, tag) => (PARTS.has(tag) ? ` data-sn-class="{ 'mail-quote': ${v}.part === 'quote', 'mail-signature': ${v}.part === 'signature' }"` : '');
 /** the start tag of the element `v` of `tag`, with its bindings */
-const open = (v, tag, { id = false, literal = '', extra = [] } = {}) => `<${tag}${literal}${attrs(v, tag, id, extra)}${style(v, tag)}${parts(v, tag)}>`;
+const open = (v, tag, { id = false, literal = '', extra = [] } = {}) => `<${tag}${literal}${TAGS[tag].background ? LET(v) : ''}${attrs(v, tag, id, extra)}${style(v, tag)}${parts(v, tag)}>`;
 /**
  * An element is rendered only when it is shown: one the email hides (`display: none` in its resolved style, at the
  * width the tree was parsed for) is not in the page at all, so its images never load. A tree parsed for another
@@ -66,7 +88,7 @@ function chain(branches, last = '') {
 }
 /** the element `v` of `tag` with `inner` inside (unless void); with its id when `ids` */
 function element(v, tag, inner, { ids = attrsOf(tag).includes('id'), literal = '', extra = [] } = {}) {
-  return `${open(v, tag, { id: ids, literal, extra })}${isVoid(tag) ? '' : `${inner}</${tag}>`}`;
+  return `${open(v, tag, { id: ids, literal, extra })}${isVoid(tag) ? '' : `${TAGS[tag].background ? LAYER : ''}${inner}</${tag}>`}`;
 }
 
 const HEAD = (what) => `<!--\n  Generated by scripts/build-components.mjs from sinter/tags.ts: do not edit.\n  ${what}\n-->\n`;

@@ -51,10 +51,31 @@ export interface TagInfo {
    * tag written inside a <table> out of it (foster parenting), so a table's structure is one component
    */
   inTable?: true;
+  /**
+   * may have a background image (Element.background): a block or a cell, which a positioned child can fill; drawn
+   * only where its display is one of BACKGROUND_DISPLAYS
+   */
+  background?: true;
 }
 
 const FLOW = [...TEXT, ...BOX];
 const t = (attrs: readonly AttrName[] = [], props: readonly Property[] = FLOW, extra: Partial<TagInfo> = {}): TagInfo => ({ attrs, props, ...extra });
+
+/** the tags that may have a background image (docs/proposals/background-images.md) */
+const BACKGROUND_TAGS = new Set<string>([
+  'div', 'p', 'center', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'figure', 'blockquote',
+  'address', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'td', 'th',
+]);
+
+/**
+ * The displays a background's host may be shown with: those that give it a box of its own, which `position: relative`
+ * makes the layer's containing block. `''` stands for none written (the tag's own: block, or table-cell). Checked by
+ * parse.ts and again by each renderer, as a tree may arrive as JSON: on a host without a box (`contents`, `inline`,
+ * the table-internal displays), the layer would be placed against whatever is positioned outside the email.
+ */
+export const BACKGROUND_DISPLAYS: readonly string[] = [
+  '', 'block', 'inline-block', 'flow-root', 'list-item', 'table-cell', 'flex', 'inline-flex', 'grid', 'inline-grid',
+];
 
 export const TAGS: Record<Tag, TagInfo> = {
   a: t(['href']),
@@ -125,6 +146,7 @@ export const TAGS: Record<Tag, TagInfo> = {
   var: t(),
   wbr: t([], [], { void: true }),
 };
+for (const tag of BACKGROUND_TAGS) TAGS[tag as Tag].background = true;
 
 /** the attributes a tag keeps, GLOBAL included */
 export const attrsOf = (tag: Tag): readonly AttrName[] => [...GLOBAL, ...TAGS[tag].attrs];

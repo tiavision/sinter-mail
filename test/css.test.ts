@@ -4,7 +4,7 @@ import { resolve, resolveStyles } from '../sinter/css/index.js';
 import { parseComponents, tokenize } from '../sinter/css/tokenize.js';
 import { parseDeclarations, parseStylesheet } from '../sinter/css/parse.js';
 import { matchMedia } from '../sinter/css/media.js';
-import { expand } from '../sinter/css/values.js';
+import { bgPosition, expand, pickBackground } from '../sinter/css/values.js';
 import { dimension, legacyColor, legacyFontSize } from '../sinter/css/hints.js';
 import { indexTree, matches, parseSelectorList } from '../sinter/css/selectors.js';
 import { reference } from './reference.js';
@@ -29,6 +29,11 @@ const tokenizeCV = (s: string) => parseComponents(s);
 const ex = (name: string, value: string) => {
   const a = expand(name, value);
   return a ? Object.fromEntries(a) : null;
+};
+/** the colour the `background` shorthand sets (it sets the image's longhands too, which the cascade keeps apart) */
+const bgColor = (value: string) => {
+  const r = ex('background', value);
+  return r && { 'background-color': r['background-color'] };
 };
 
 describe('tokenizer', () => {
@@ -169,30 +174,31 @@ describe('values', () => {
     expect(ex('border-color', 'red blue')).toEqual({ 'border-top-color': 'red', 'border-right-color': 'blue', 'border-bottom-color': 'red', 'border-left-color': 'blue' });
     expect(ex('border-radius', '4px')).toEqual({ 'border-top-left-radius': '4px', 'border-top-right-radius': '4px', 'border-bottom-right-radius': '4px', 'border-bottom-left-radius': '4px' });
     expect(ex('border-radius', '1px 2px / 3px')).toEqual({ 'border-top-left-radius': '1px 3px', 'border-top-right-radius': '2px 3px', 'border-bottom-right-radius': '1px 3px', 'border-bottom-left-radius': '2px 3px' });
-    expect(ex('background', '#fff url(x.png) no-repeat center / cover')).toEqual({ 'background-color': '#fff' });
-    expect(ex('background', 'url(x.png)')).toEqual({ 'background-color': 'transparent' });
-    expect(ex('background', 'red, url(x.png)')).toBeNull();
+    expect(bgColor('#fff url(x.png) no-repeat center / cover')).toEqual({ 'background-color': '#fff' });
+    expect(bgColor('url(x.png)')).toEqual({ 'background-color': 'transparent' });
+    expect(bgColor('red, url(x.png)')).toBeNull();
     // a gradient of one colour (kept by clients that invert colours) paints as that colour
-    expect(ex('background', 'linear-gradient(#202124, #202124)')).toEqual({ 'background-color': '#202124' });
-    expect(ex('background', 'linear-gradient(to bottom, #222 0%, #222 100%)')).toEqual({ 'background-color': '#222' });
-    expect(ex('background', '-webkit-linear-gradient(90deg, red, red)')).toEqual({ 'background-color': 'red' });
-    expect(ex('background', '#fff linear-gradient(#000, #000)')).toEqual({ 'background-color': '#000' });
-    expect(ex('background', 'linear-gradient(#000, #fff)')).toEqual({ 'background-color': 'transparent' });
-    expect(ex('background', 'radial-gradient(#000, #000)')).toEqual({ 'background-color': 'transparent' });
-    expect(ex('background', 'linear-gradient(#000, #000), url(x.png)')).toEqual({ 'background-color': 'transparent' });
-    expect(ex('background', 'linear-gradient(to top left, #000, #000 50%, 60%, #000)')).toEqual({ 'background-color': '#000' });
-    expect(ex('background', '-webkit-linear-gradient(top, #000, #000) repeat scroll')).toEqual({ 'background-color': '#000' });
+    expect(bgColor('linear-gradient(#202124, #202124)')).toEqual({ 'background-color': '#202124' });
+    expect(bgColor('linear-gradient(to bottom, #222 0%, #222 100%)')).toEqual({ 'background-color': '#222' });
+    expect(bgColor('-webkit-linear-gradient(90deg, red, red)')).toEqual({ 'background-color': 'red' });
+    expect(bgColor('#fff linear-gradient(#000, #000)')).toEqual({ 'background-color': '#000' });
+    expect(bgColor('linear-gradient(#000, #fff)')).toEqual({ 'background-color': 'transparent' });
+    expect(bgColor('radial-gradient(#000, #000)')).toEqual({ 'background-color': 'transparent' });
+    // a top layer of one opaque colour covers the layers under it: it is the colour that shows
+    expect(bgColor('linear-gradient(#000, #000), url(x.png)')).toEqual({ 'background-color': '#000' });
+    expect(bgColor('linear-gradient(to top left, #000, #000 50%, 60%, #000)')).toEqual({ 'background-color': '#000' });
+    expect(bgColor('-webkit-linear-gradient(top, #000, #000) repeat scroll')).toEqual({ 'background-color': '#000' });
     // limited to part of the box (a size, a position, no-repeat): it does not paint as a colour; nor does a colour
     // with alpha, the text's colour, or arguments a browser refuses
     for (const v of ['linear-gradient(#000, #000) no-repeat bottom / 100% 1px', 'linear-gradient(currentColor, currentColor) bottom / 100% 2px no-repeat',
       'linear-gradient(#000, #000) no-repeat', 'linear-gradient(#000, #000) center', 'linear-gradient(currentcolor, currentcolor)',
       'linear-gradient(foo bar baz, red, red)', 'linear-gradient(red, foo, red)', 'linear-gradient(red)', 'linear-gradient(10%, red, red)', 'linear-gradient(red, red, 10%)']) {
-      expect(ex('background', v), v).toEqual({ 'background-color': 'transparent' });
+      expect(bgColor(v), v).toEqual({ 'background-color': 'transparent' });
     }
-    expect(ex('background', '#fff linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1))')).toEqual({ 'background-color': '#fff' });
-    expect(ex('background', '#fff linear-gradient(transparent, transparent)')).toEqual({ 'background-color': '#fff' });
-    expect(ex('background', '#fff linear-gradient(#0008, #0008)')).toEqual({ 'background-color': '#fff' });
-    expect(ex('background', 'blurple')).toBeNull();
+    expect(bgColor('#fff linear-gradient(rgba(0, 0, 0, 0.1), rgba(0, 0, 0, 0.1))')).toEqual({ 'background-color': '#fff' });
+    expect(bgColor('#fff linear-gradient(transparent, transparent)')).toEqual({ 'background-color': '#fff' });
+    expect(bgColor('#fff linear-gradient(#0008, #0008)')).toEqual({ 'background-color': '#fff' });
+    expect(bgColor('blurple')).toBeNull();
     expect(ex('font', 'italic bold 12px/1.5 Arial, sans-serif')).toEqual({ 'font-style': 'italic', 'font-variant': 'normal', 'font-weight': 'bold', 'font-size': '12px', 'line-height': '1.5', 'font-family': '"Arial", sans-serif' });
     expect(ex('font', '14px Georgia')).toMatchObject({ 'line-height': 'normal', 'font-weight': 'normal' });
     expect(ex('font', 'caption')).toBeNull();
@@ -601,5 +607,108 @@ describe('safety', () => {
     const map = resolveStyles(root, { media: 'wide' });
     expect(performance.now() - t).toBeLessThan(1000);
     expect([...map.values()].some((s) => s.color === 'red')).toBe(true);
+  });
+});
+
+describe('background images', () => {
+  const pos = (v: string) => bgPosition(parseComponents(v).filter((x) => x.t !== 'ws'));
+  test('positions: one to four values, in their normal form', () => {
+    expect(pos('center')).toBe('left 50% top 50%');
+    expect(pos('left')).toBe('left 0% top 50%');
+    expect(pos('right')).toBe('left 100% top 50%');
+    expect(pos('top')).toBe('left 50% top 0%');
+    expect(pos('bottom')).toBe('left 50% top 100%');
+    expect(pos('10px')).toBe('left 10px top 50%');
+    expect(pos('30% 70%')).toBe('left 30% top 70%');
+    expect(pos('top right')).toBe('left 100% top 0%');
+    expect(pos('center bottom')).toBe('left 50% top 100%');
+    expect(pos('left 10px')).toBe('left 0% top 10px');
+    expect(pos('-10px -5px')).toBe('left -10px top -5px');
+    expect(pos('right 10px bottom 20%')).toBe('right 10px bottom 20%');
+    expect(pos('bottom 5px right')).toBe('left 100% bottom 5px');
+    expect(pos('center top 10px')).toBe('left 50% top 10px');
+    expect(pos('right 5px top')).toBe('right 5px top 0%');
+    expect(pos('1em 0.5em')).toBe('left 1em top 0.5em');
+    // invalid, as in a browser
+    for (const v of ['left right', 'top bottom', '10px left', 'top 10px', 'center 10px top', 'left 10px 20px', 'left 10px right 5px', '1px 2px 3px', 'a', '10vw 0', '']) expect(pos(v), v).toBeNull();
+  });
+  test('longhands', () => {
+    expect(ex('background-image', 'url(x.png)')).toEqual({ 'background-image': '[{"u":"x.png"}]' });
+    expect(ex('background-image', 'url("a b.png"), none, linear-gradient(red, red), radial-gradient(red, blue)')).toEqual({ 'background-image': '[{"u":"a b.png"},null,{"g":"red"},{"x":1}]' });
+    expect(ex('background-image', 'url(x) url(y)')).toBeNull();
+    expect(ex('background-image', 'foo(x)')).toBeNull();
+    expect(ex('background-image', 'url(x),')).toBeNull();
+    expect(ex('background-size', 'cover')).toEqual({ 'background-size': 'cover' });
+    expect(ex('background-size', '50%')).toEqual({ 'background-size': '50% auto' });
+    expect(ex('background-size', 'auto 10px, contain')).toEqual({ 'background-size': 'auto 10px|contain' });
+    expect(ex('background-size', '-1px')).toBeNull();
+    expect(ex('background-size', 'cover cover')).toBeNull();
+    expect(ex('background-repeat', 'repeat-x')).toEqual({ 'background-repeat': 'repeat no-repeat' });
+    expect(ex('background-repeat', 'no-repeat, space round')).toEqual({ 'background-repeat': 'no-repeat no-repeat|space round' });
+    expect(ex('background-repeat', 'repeat-x repeat')).toBeNull();
+    expect(ex('background-position', 'center, right 10px top')).toEqual({ 'background-position': 'left 50% top 50%|right 10px top 0%' });
+    expect(ex('background-image', 'inherit')).toEqual({ 'background-image': 'inherit' });
+  });
+  test('the shorthand sets the image\'s longhands, each reset where it leaves it out', () => {
+    expect(ex('background', '#fff url(x.png) no-repeat center / cover')).toEqual({
+      'background-color': '#fff', 'background-image': '[{"u":"x.png"}]', 'background-position': 'left 50% top 50%', 'background-size': 'cover', 'background-repeat': 'no-repeat no-repeat',
+    });
+    expect(ex('background', 'red')).toEqual({ 'background-color': 'red', 'background-image': '[null]', 'background-position': 'left 0% top 0%', 'background-size': 'auto auto', 'background-repeat': '' });
+    expect(ex('background', 'url(a), url(b) 0 0 / 10px repeat-y')).toMatchObject({ 'background-image': '[{"u":"a"},{"u":"b"}]', 'background-position': 'left 0% top 0%|left 0% top 0%', 'background-size': 'auto auto|10px auto', 'background-repeat': '|no-repeat repeat' });
+    // what browsers accept: three-value positions, two boxes, an attachment
+    expect(ex('background', 'url(x) center top 10px no-repeat fixed padding-box content-box')).toMatchObject({ 'background-position': 'left 50% top 10px' });
+    // and refuse: a size without a position, two positions, two images, three boxes, a colour not last
+    for (const v of ['url(x) / cover', 'url(x) 0 0 / cover 10px', 'url(x) center left 10px left', 'url(x) url(y)', 'url(x) border-box border-box border-box', 'red url(x), url(y)', 'url(x) / ', 'url(x) no-repeat no-repeat no-repeat']) {
+      expect(ex('background', v), v).toBeNull();
+    }
+  });
+  const pick = (decls: Record<string, string>) => {
+    const a: Record<string, string> = {};
+    for (const [k, v] of Object.entries(decls)) Object.assign(a, ex(k, v));
+    return pickBackground(a['background-image'], a['background-position'], a['background-size'], a['background-repeat']);
+  };
+  test('the layer drawn: the first url(), what is above it, and tiles', () => {
+    expect(pick({ background: 'url(a.gif) center / contain no-repeat, url(a.png) center / contain no-repeat' })).toEqual({ url: 'a.gif', position: 'left 50% top 50%', size: 'contain', repeat: 'no-repeat no-repeat' });
+    // the default repeat, never written: drawn once (a hero sized to its box)
+    expect(pick({ background: 'url(hero.jpg) center' })).toEqual({ url: 'hero.jpg', position: 'left 50% top 50%', size: 'auto auto', repeat: 'repeat repeat' });
+    expect(pick({ 'background-image': 'url(hero.jpg)' })).toMatchObject({ url: 'hero.jpg' });
+    // a written repeat where tiles would show: a texture, not drawn; where they would not (cover, 100% on that axis): drawn
+    expect(pick({ background: 'url(t.png) repeat' })).toBeNull();
+    expect(pick({ background: 'url(t.png) repeat-x' })).toBeNull();
+    expect(pick({ background: 'url(t.png) 0 0 / contain repeat' })).toBeNull();
+    expect(pick({ background: 'url(t.png) 0 0 / cover repeat' })).toMatchObject({ url: 't.png' });
+    expect(pick({ background: 'url(t.png) 0 0 / 100% auto repeat-x' })).toMatchObject({ url: 't.png' });
+    expect(pick({ 'background-image': 'url(t.png)', 'background-repeat': 'repeat' })).toBeNull();
+    // above it: none, or one gradient of one translucent colour over the whole box, drawn as its overlay
+    expect(pick({ background: 'none, url(x)' })).toMatchObject({ url: 'x' });
+    expect(pick({ background: 'linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.5)), url(x) center / cover' })).toEqual({ url: 'x', position: 'left 50% top 50%', size: 'cover', repeat: 'repeat repeat', overlay: 'rgba(0, 0, 0, 0.5)' });
+    for (const v of ['linear-gradient(#000, #000), url(x)', 'linear-gradient(red, blue), url(x)', 'url(y) 0 0 / 1px, url(x)'.replace('url(y) 0 0 / 1px', 'radial-gradient(red, red)'),
+      'linear-gradient(rgba(0,0,0,.5), rgba(0,0,0,.5)) no-repeat 10px 10px / 5px 5px, url(x)', 'linear-gradient(#0008, #0008), linear-gradient(#0008, #0008), url(x)']) {
+      expect(pick({ background: v }), v).toBeNull();
+    }
+    // an image under another URL: the top one
+    expect(pick({ background: 'url(top), url(under)' })).toMatchObject({ url: 'top' });
+    expect(pick({ background: 'red' })).toBeNull();
+    expect(pick({ 'background-image': 'inherit' })).toBeNull();
+  });
+  test('the cascade: the shorthand resets an earlier image, !important, rules, the legacy attribute; the dark scheme\'s apart', () => {
+    const bg = (html: string) => {
+      const root = reference(html);
+      const r = resolve(root, { media: 'wide' });
+      const out: Record<string, unknown> = {};
+      const walk = (el: RawElement) => {
+        const id = attr(el, 'id');
+        if (id) out[id] = { light: r.backgrounds.get(el)?.url ?? null, ...(r.darkBackgrounds.has(el) ? { dark: r.darkBackgrounds.get(el)?.url ?? null } : {}) };
+        for (const c of el.children) if (c.type === 'element') walk(c);
+      };
+      walk(root);
+      return out;
+    };
+    expect(bg(`<p id=x style="background-image:url(a); background:#fff">x</p>`).x).toEqual({ light: null });
+    expect(bg(`<p id=x style="background:#fff; background-image:url(a)">x</p>`).x).toEqual({ light: 'a' });
+    expect(bg(`<style>p { background-image: url(r) !important }</style><p id=x style="background-image:url(a)">x</p>`).x).toEqual({ light: 'r' });
+    expect(bg(`<table><tr><td id=x background=" hero.jpg ">x</td><td id=y background="a" style="background-image:url(b)">y</td></tr></table>`)).toMatchObject({ x: { light: 'hero.jpg' }, y: { light: 'b' } });
+    expect(bg(`<style>.h { background: url(l) } @media (prefers-color-scheme: dark) { .h { background-image: url(d) } .n { background: none } }</style><div id=x class=h>x</div><div id=y class="h n">y</div><div id=z class=h style="background-image:url(i)">z</div>`))
+      .toEqual({ x: { light: 'l', dark: 'd' }, y: { light: 'l', dark: null }, z: { light: 'i' } });
   });
 });

@@ -22,7 +22,16 @@ export type Longhand =
   | Exclude<Property, 'text-decoration' | 'overflow'>
   | 'text-decoration-line' | 'text-decoration-style' | 'text-decoration-color'
   | 'overflow-x' | 'overflow-y'
-  | 'color-scheme';
+  | 'color-scheme'
+  | BackgroundLonghand;
+
+/**
+ * The background image's longhands: cascaded as the others are, never written to a style (they are not kept
+ * properties), and read by pickBackground. Their values are an internal form, not CSS: `background-image` a JSON list
+ * of the layers (BgImage), the others their layers' normal forms joined by `|`.
+ */
+export type BackgroundLonghand = 'background-image' | 'background-position' | 'background-size' | 'background-repeat';
+export const BACKGROUND_LONGHANDS: readonly BackgroundLonghand[] = ['background-image', 'background-position', 'background-size', 'background-repeat'];
 
 export type Assignment = [Longhand, string];
 
@@ -49,9 +58,10 @@ interface LengthOptions {
   pct?: boolean;
   /**
    * negative values: invalid (the default, as for widths and paddings), down to about one em ('small'),
-   * or written as 0 ('clamp': valid CSS that would move the box out, as a negative margin)
+   * or written as 0 ('clamp': valid CSS that would move the box out, as a negative margin), or kept ('any': a
+   * background's position, which the layer's clip bounds)
    */
-  neg?: 'small' | 'clamp';
+  neg?: 'small' | 'clamp' | 'any';
 }
 
 /** a length (or percentage, or unitless 0), re-serialized; null otherwise */
@@ -71,6 +81,7 @@ export function length(v: CV | undefined, o: LengthOptions = {}): string | null 
   if (!Number.isFinite(n)) return null;
   if (n < 0) {
     if (o.neg === 'clamp') return '0';
+    if (o.neg === 'any') return num(n) + unit;
     if (o.neg !== 'small') return null;
     // about one em: a heading's tightened letter-spacing, an icon nudged down, not a box moved away
     if (unit === '%' ? n < -100 : n * UNITS[unit] < -16) return null;
@@ -346,7 +357,11 @@ const SHORTHANDS = table<Record<string, Longhand[]>>({
   border: SIDES.flatMap((s) => [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`] as Longhand[]),
   ...Object.fromEntries(SIDES.map((s) => [`border-${s}`, [`border-${s}-width`, `border-${s}-style`, `border-${s}-color`] as Longhand[]])),
   'border-radius': CORNERS.map((c) => `border-${c}-radius` as Longhand),
-  background: ['background-color'],
+  background: ['background-color', ...BACKGROUND_LONGHANDS],
+  'background-image': ['background-image'],
+  'background-position': ['background-position'],
+  'background-size': ['background-size'],
+  'background-repeat': ['background-repeat'],
   font: ['font-style', 'font-variant', 'font-weight', 'font-size', 'line-height', 'font-family'],
   'list-style': ['list-style-type', 'list-style-position'],
   overflow: ['overflow-x', 'overflow-y'],
@@ -407,6 +422,10 @@ export function expand(name: string, value: CV[] | string): Assignment[] | null 
       return vs.includes(null) ? null : [['border-spacing', vs.join(' ')]];
     }
     case 'background': return background(items);
+    case 'background-image': case 'background-position': case 'background-size': case 'background-repeat': {
+      const v = backgroundList(name, xs);
+      return v === null ? null : [[name, v]];
+    }
     case 'font': return font(items);
     case 'font-family': {
       const v = fontFamily(items);
@@ -577,10 +596,6 @@ function font(items: CV[]): Assignment[] | null {
   ];
 }
 
-const BG_KEYWORDS = new Set([
-  'none', 'repeat', 'repeat-x', 'repeat-y', 'no-repeat', 'space', 'round', 'scroll', 'fixed', 'local', 'left', 'right', 'top',
-  'bottom', 'center', 'border-box', 'padding-box', 'content-box', 'text', 'auto', 'cover', 'contain',
-]);
 const IMAGE_FUNCTIONS = new Set([
   'url', 'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient',
   'repeating-conic-gradient', 'image-set', '-webkit-image-set', '-webkit-linear-gradient', '-webkit-radial-gradient',
@@ -594,13 +609,19 @@ const isLengthPercentage = (p: CV) => (p.t === 'number' && p.n === 0) || p.t ===
 const opaque = (c: string) => c !== 'transparent' && c !== 'currentcolor' && !c.startsWith('rgba(') && !c.startsWith('hsla(')
   && !(c[0] === '#' && (c.length === 5 || c.length === 9));
 
+/** the one colour of a linear gradient whose stops are all that colour, opaque or not (gradientColor), or null */
+const solidGradient = (x: CV): string | null => {
+  const c = gradientColor(x);
+  return c !== null && opaque(c) ? c : null;
+};
+
 /**
- * The one colour of a linear gradient whose stops are all that colour, opaque (`linear-gradient(#222, #222)`), or
- * null. Emails write it to keep a background in clients that invert colours (Outlook's dark mode leaves images alone),
+ * The one colour of a linear gradient whose stops are all that colour (`linear-gradient(#222, #222)`), or
+ * null; solidGradient's when it is opaque. Emails write it to keep a background in clients that invert colours (Outlook's dark mode leaves images alone),
  * and it paints as that colour would. Its arguments are checked as a browser would: a direction (an angle, `to` and
  * sides), then stops (the colour and up to two positions), with a position alone between two as a hint.
  */
-function solidGradient(x: CV): string | null {
+function gradientColor(x: CV): string | null {
   if (x.t !== 'func') return null;
   const name = x.name.toLowerCase();
   if (name !== 'linear-gradient' && name !== '-webkit-linear-gradient' && name !== 'repeating-linear-gradient' && name !== '-webkit-repeating-linear-gradient') return null;
@@ -637,48 +658,320 @@ function solidGradient(x: CV): string | null {
     c = found[0];
     stops++;
   }
-  return stops >= 2 && c !== null && opaque(c) ? c : null;
+  return stops >= 2 && c !== null ? c : null;
 }
 
-/** what may stand beside a gradient in its layer and leave it painting the whole box: it repeats, it scrolls */
-const WHOLE = new Set(['repeat', 'scroll', 'fixed', 'local']);
+// ── Backgrounds ───────────────────────────────────────────────────────────────────────────────────────
+
+/** a background layer's image in the internal form: a URL as written, a gradient of one colour, another image */
+export type BgImage = { u: string } | { g: string } | { x: 1 } | null;
+
+/** the initial values, in the internal form ('' in background-repeat: not written, which is `repeat`) */
+const BG_INITIAL: Readonly<Record<BackgroundLonghand, string>> = {
+  'background-image': '[null]', 'background-position': 'left 0% top 0%', 'background-size': 'auto auto', 'background-repeat': '',
+};
+
+/** an image: a `url` token, `url("…")`, a gradient of one colour, or another image function; undefined for none of these */
+function bgImage(x: CV): BgImage | undefined {
+  if (x.t === 'url') return { u: x.v };
+  if (x.t !== 'func') return undefined;
+  const name = x.name.toLowerCase();
+  if (name === 'url') {
+    const a = x.args.filter((y) => y.t !== 'ws');
+    return a.length === 1 && a[0].t === 'string' ? { u: a[0].v } : undefined;
+  }
+  if (!IMAGE_FUNCTIONS.has(name)) return undefined;
+  const g = gradientColor(x);
+  return g !== null ? { g } : { x: 1 };
+}
+
+const POSITION_WORDS = new Set(['left', 'right', 'top', 'bottom', 'center']);
+const isPositionPart = (x: CV) => POSITION_WORDS.has(kw(x) ?? '') || isLengthPercentage(x);
+/** a position's offset; 0 as `0%`, so that the normal form has one way of writing the origin */
+const offset = (x: CV | undefined) => { const v = length(x, { pct: true, neg: 'any' }); return v === '0' ? '0%' : v; };
+
+/** one axis of a position in its normal form: `left|top <offset>`, or `right|bottom <length>` */
+function axis(edge: string, off: string | null, x: boolean): string {
+  const start = x ? 'left' : 'top', end = x ? 'right' : 'bottom';
+  if (edge === 'center') return `${start} 50%`;
+  if (edge === start) return `${start} ${off ?? '0%'}`;
+  if (off === null) return `${start} 100%`;
+  return `${end} ${off}`;
+}
 
 /**
- * `background`: only its colour is kept (images are not, in version 1), but the whole value is checked
- * as a browser would, so an invalid `background` does not reset the colour. A valid one without a
- * colour sets it to its initial value, `transparent`. A gradient of one opaque colour (solidGradient) as its one
- * layer, with nothing beside it that keeps it from covering the box (a size, a position, `no-repeat`), paints over the
- * colour, and is kept as the colour instead. (A `background-size` or `background-repeat` written apart is not seen.)
+ * `<bg-position>` (one to four values, CSS Backgrounds 3) in its normal form, `left|right <offset> top|bottom <offset>`
+ * (`center` is `left 50%`, `right` alone `left 100%`); null when invalid
  */
-function background(items: CV[]): Assignment[] | null {
-  const xs = items.filter((x) => x.t !== 'ws');
+export function bgPosition(xs: CV[]): string | null {
+  const n = xs.length;
+  if (n < 1 || n > 4) return null;
+  if (n <= 2) {
+    const k = xs.map(kw);
+    if (n === 1) {
+      if (k[0] === null) { const o = offset(xs[0]); return o === null ? null : `left ${o} top 50%`; }
+      if (k[0] === 'top' || k[0] === 'bottom') return `left 50% ${axis(k[0], null, false)}`;
+      return POSITION_WORDS.has(k[0]) ? `${axis(k[0], null, true)} top 50%` : null;
+    }
+    // two keywords, in either order: one of each axis (center for either)
+    if (k[0] !== null && k[1] !== null) {
+      if (!POSITION_WORDS.has(k[0]) || !POSITION_WORDS.has(k[1])) return null;
+      const vertical = (w: string) => w === 'top' || w === 'bottom';
+      const horizontal = (w: string) => w === 'left' || w === 'right';
+      let [h, v] = k as [string, string];
+      if (vertical(h) || horizontal(v)) [h, v] = [v, h];
+      if (vertical(h) || horizontal(v)) return null;
+      return `${axis(h, null, true)} ${axis(v, null, false)}`;
+    }
+    // otherwise the horizontal first
+    const h = k[0] === null ? offset(xs[0]) : k[0] === 'left' || k[0] === 'right' || k[0] === 'center' ? k[0] : null;
+    const v = k[1] === null ? offset(xs[1]) : k[1] === 'top' || k[1] === 'bottom' || k[1] === 'center' ? k[1] : null;
+    if (h === null || v === null) return null;
+    const hx = k[0] === null ? `left ${h}` : axis(h, null, true);
+    const vy = k[1] === null ? `top ${v}` : axis(v, null, false);
+    return `${hx} ${vy}`;
+  }
+  // three or four: two groups of a keyword and an optional offset (none after center), one per axis
+  const groups: { edge: string; off: string | null }[] = [];
+  for (let i = 0; i < n;) {
+    const k = kw(xs[i]);
+    if (k === null || !POSITION_WORDS.has(k)) return null;
+    let off: string | null = null;
+    if (k !== 'center' && i + 1 < n && kw(xs[i + 1]) === null) {
+      off = offset(xs[i + 1]);
+      if (off === null) return null;
+      i += 2;
+    } else i += 1;
+    groups.push({ edge: k, off });
+  }
+  if (groups.length !== 2) return null;
+  let [a, b] = groups as [{ edge: string; off: string | null }, { edge: string; off: string | null }];
+  const isV = (g: { edge: string }) => g.edge === 'top' || g.edge === 'bottom';
+  const isH = (g: { edge: string }) => g.edge === 'left' || g.edge === 'right';
+  if (isV(a) || isH(b)) [a, b] = [b, a];
+  if (isV(a) || isH(b)) return null;
+  return `${axis(a.edge, a.off, true)} ${axis(b.edge, b.off, false)}`;
+}
+
+/** `<bg-size>`: `cover`, `contain`, or one or two of `auto` and non-negative length-percentages, as `<w> <h>`; null when invalid */
+export function bgSize(xs: CV[]): string | null {
+  if (xs.length === 1) {
+    const k = kw(xs[0]);
+    if (k === 'cover' || k === 'contain') return k;
+  }
+  if (xs.length < 1 || xs.length > 2) return null;
+  const vs = xs.map((x) => (kw(x) === 'auto' ? 'auto' : length(x, { pct: true })));
+  if (vs.includes(null)) return null;
+  return `${vs[0]} ${vs[1] ?? 'auto'}`;
+}
+
+const REPEAT = new Set(['repeat', 'no-repeat', 'space', 'round']);
+/** `<repeat-style>` per axis, `<x> <y>`; null when invalid */
+function bgRepeat(ks: (string | null)[]): string | null {
+  if (ks.length === 1) {
+    if (ks[0] === 'repeat-x') return 'repeat no-repeat';
+    if (ks[0] === 'repeat-y') return 'no-repeat repeat';
+    return ks[0] !== null && REPEAT.has(ks[0]) ? `${ks[0]} ${ks[0]}` : null;
+  }
+  return ks.length === 2 && ks.every((k) => k !== null && REPEAT.has(k)) ? ks.join(' ') : null;
+}
+
+/** the layers of a comma-separated value, whitespace left out; null when one is empty */
+function layersOf(xs: CV[]): CV[][] | null {
   const layers: CV[][] = [[]];
   for (const x of xs) {
+    if (x.t === 'ws') continue;
     if (x.t === ',') layers.push([]);
     else layers[layers.length - 1].push(x);
   }
-  let c: string | null = null;
-  let solid: string | null = null;
-  for (let l = 0; l < layers.length; l++) {
-    const layer = layers[l];
-    if (layer.length === 0) return null;
-    for (const x of layer) {
-      const k = kw(x);
-      if (k !== null && BG_KEYWORDS.has(k)) continue;
-      if (x.t === 'url' || (x.t === 'func' && IMAGE_FUNCTIONS.has(x.name.toLowerCase()))) {
-        if (layers.length === 1 && layer.every((y) => y === x || color(y) !== null || WHOLE.has(kw(y) ?? ''))) solid = solidGradient(x);
-        continue;
-      }
-      if (x.t === 'delim' && x.v === '/') continue;
-      // positions and sizes (a position may be negative)
-      if ((x.t === 'number' && x.n === 0) || x.t === 'percentage' || (x.t === 'dimension' && x.unit.toLowerCase() in UNITS)) continue;
-      const v = color(x);
-      // a colour only once, and only in the last layer
-      if (v !== null && c === null && l === layers.length - 1) { c = v; continue; }
-      return null;
+  return layers.some((l) => l.length === 0) ? null : layers;
+}
+
+/**
+ * The layers kept of a background longhand: what pickBackground reads below them would be a `url()` under 32 others,
+ * which no email writes; a value of thousands would be read again for each element it reaches. An image list longer
+ * keeps an image that is not drawn in their place (so nothing under them is); a list of positions, sizes or repeats
+ * longer is the same for the layers kept.
+ */
+const MAX_LAYERS = 32;
+const keptImages = (images: BgImage[]) => (images.length > MAX_LAYERS ? [...images.slice(0, MAX_LAYERS), { x: 1 } as const] : images);
+const keptList = (list: string[]) => (list.length > MAX_LAYERS ? list.slice(0, MAX_LAYERS) : list).join('|');
+
+/** a background longhand's value in the internal form; null when invalid */
+function backgroundList(name: BackgroundLonghand, xs: CV[]): string | null {
+  const layers = layersOf(xs);
+  if (!layers) return null;
+  if (name === 'background-image') {
+    const out: BgImage[] = [];
+    for (const l of layers) {
+      if (l.length !== 1) return null;
+      if (kw(l[0]) === 'none') { out.push(null); continue; }
+      const im = bgImage(l[0]);
+      if (im === undefined) return null;
+      out.push(im);
     }
+    return JSON.stringify(keptImages(out));
   }
-  return [['background-color', solid ?? c ?? 'transparent']];
+  const out: string[] = [];
+  for (const l of layers) {
+    const v = name === 'background-position' ? bgPosition(l) : name === 'background-size' ? bgSize(l) : bgRepeat(l.map(kw));
+    if (v === null) return null;
+    out.push(v);
+  }
+  return keptList(out);
+}
+
+const ATTACHMENT = new Set(['scroll', 'fixed', 'local']);
+const BOXES = new Set(['border-box', 'padding-box', 'content-box', 'text']);
+const REPEAT_WORDS = new Set([...REPEAT, 'repeat-x', 'repeat-y']);
+
+/** one layer of the `background` shorthand */
+interface Layer {
+  image: BgImage;
+  position: string | null;
+  size: string | null;
+  repeat: string | null;
+  /** nothing in it keeps an image from covering the box: no position, size or `no-repeat` (a gradient of one colour paints as a colour) */
+  whole: boolean;
+}
+
+/**
+ * `background`: per layer `<image> || <position> [/ <size>]? || <repeat> || <attachment> || <box>{1,2}`, a colour in
+ * the last one; checked as a browser would, so an invalid value does not reset anything. It sets the colour, and the
+ * image's longhands (for the layer drawn under the content, pickBackground), each reset to its initial value where
+ * the value leaves it out. A valid value without a colour sets it to its initial value, `transparent`. A gradient of
+ * one opaque colour (solidGradient) as its top layer, with nothing beside it that keeps it from covering the box (a
+ * size, a position, `no-repeat`), paints over the colour and everything under it, and is kept as the colour instead.
+ */
+function background(items: CV[]): Assignment[] | null {
+  const layers = layersOf(items);
+  if (!layers) return null;
+  let c: string | null = null;
+  const out: Layer[] = [];
+  for (let l = 0; l < layers.length; l++) {
+    const xs = layers[l];
+    const layer: Layer = { image: null, position: null, size: null, repeat: null, whole: true };
+    let image = false, attachment = false, boxes = 0;
+    for (let i = 0; i < xs.length;) {
+      const x = xs[i];
+      const k = kw(x);
+      if (k === 'none' || (k === null && bgImage(x) !== undefined)) {
+        if (image) return null;
+        image = true;
+        layer.image = k === 'none' ? null : bgImage(x)!;
+        i++;
+      } else if (k !== null && REPEAT_WORDS.has(k)) {
+        if (layer.repeat !== null) return null;
+        const ks = [k];
+        if (k !== 'repeat-x' && k !== 'repeat-y' && i + 1 < xs.length && REPEAT.has(kw(xs[i + 1]) ?? '')) ks.push(kw(xs[i + 1])!);
+        layer.repeat = bgRepeat(ks);
+        if (layer.repeat === null) return null;
+        if (ks.includes('no-repeat')) layer.whole = false;
+        i += ks.length;
+      } else if (k !== null && ATTACHMENT.has(k)) {
+        if (attachment) return null;
+        attachment = true;
+        i++;
+      } else if (k !== null && BOXES.has(k)) {
+        if (++boxes > 2) return null;
+        i++;
+      } else if (isPositionPart(x)) {
+        if (layer.position !== null) return null;
+        let j = i;
+        while (j < xs.length && j - i < 4 && isPositionPart(xs[j])) j++;
+        // a run of position parts that is not a position may be a shorter one: the longest that is
+        let p: string | null = null;
+        for (; j > i; j--) if ((p = bgPosition(xs.slice(i, j))) !== null) break;
+        if (p === null) return null;
+        layer.position = p;
+        layer.whole = false;
+        i = j;
+        const d = xs[i];
+        if (d?.t === 'delim' && d.v === '/') {
+          let e = i + 1;
+          const first = xs[e];
+          const fk = first && kw(first);
+          if (fk === 'cover' || fk === 'contain') e++;
+          else {
+            while (e < xs.length && e - i - 1 < 2 && (kw(xs[e]) === 'auto' || (isLengthPercentage(xs[e]) && length(xs[e], { pct: true }) !== null))) e++;
+          }
+          const sz = bgSize(xs.slice(i + 1, e));
+          if (sz === null) return null;
+          layer.size = sz;
+          i = e;
+        }
+      } else {
+        const v = color(x);
+        // a colour only once, and only in the last layer
+        if (v !== null && c === null && l === layers.length - 1) { c = v; i++; continue; }
+        return null;
+      }
+    }
+    out.push(layer);
+  }
+  const top = out[0]!;
+  const g = top.image && 'g' in top.image ? top.image.g : null;
+  const solid = g !== null && top.whole && opaque(g) ? g : null;
+  return [
+    ['background-color', solid ?? c ?? 'transparent'],
+    ['background-image', JSON.stringify(keptImages(out.map((l) => l.image)))],
+    ['background-position', keptList(out.map((l) => l.position ?? BG_INITIAL['background-position']))],
+    ['background-size', keptList(out.map((l) => l.size ?? BG_INITIAL['background-size']))],
+    ['background-repeat', keptList(out.map((l) => l.repeat ?? ''))],
+  ];
+}
+
+/** the layer drawn under an element's content, as pickBackground reads it from its longhands */
+export interface RawBackground {
+  /** the URL as written */
+  url: string;
+  /** normal forms (bgPosition, bgSize, bgRepeat; '' for a repeat not written) */
+  position: string;
+  size: string;
+  repeat: string;
+  /** a translucent colour above it: the gradient of one colour of a layer above */
+  overlay?: string;
+}
+
+/**
+ * The background layer an element shows under its content, from its cascaded longhands (undefined: not set), or
+ * null. Version 1 draws one image (docs/proposals/background-images.md): the first `url()` layer, and only when what
+ * is above it lets it show as it would in CSS: layers of `none`, and at most one gradient of one translucent colour
+ * covering the box (drawn over it as `overlay`). An opaque one hides it; any other image above (a gradient, another
+ * URL) would not be drawn, so nothing is. And not where the email writes a repeat on an axis where tiles would show
+ * (the size neither `cover` nor `100%` on it): a texture, which one tile in a corner would misrepresent; the default
+ * repeat, never written, is drawn once (a hero sized to its box).
+ */
+export function pickBackground(image: string | undefined, position: string | undefined, size: string | undefined, repeat: string | undefined): RawBackground | null {
+  const v = (s: string | undefined, l: BackgroundLonghand) => (s === undefined || WIDE.has(s) ? BG_INITIAL[l] : s);
+  const images = JSON.parse(v(image, 'background-image')) as BgImage[];
+  const at = (s: string, i: number) => { const list = s.split('|'); return list[i % list.length]!; };
+  const ps = v(position, 'background-position'), ss = v(size, 'background-size'), rs = v(repeat, 'background-repeat');
+  let overlay: string | undefined;
+  for (let i = 0; i < images.length; i++) {
+    const im = images[i];
+    if (im === null) continue;
+    const sz = at(ss, i), rp = at(rs, i);
+    if ('g' in im) {
+      // over the whole box: a size of the box (a gradient's own size is the box), repeated, or where a percentage
+      // or a keyword puts it (each is a point of the image on the same point of the box: the box); only a length moves it
+      const covers = (sz === 'auto auto' || sz === '100% 100%' || sz === 'cover' || sz === 'contain')
+        && (!rp.includes('no-repeat') || /^(left|right) -?[\d.]+% (top|bottom) -?[\d.]+%$/.test(at(ps, i)));
+      if (!covers || opaque(im.g) || overlay !== undefined) return null;
+      overlay = im.g;
+      continue;
+    }
+    if (!('u' in im)) return null;
+    if (rp !== '') {
+      const [rx, ry] = rp.split(' ');
+      const [w, h] = sz === 'cover' ? ['100%', '100%'] : sz.split(' ');
+      if ((rx !== 'no-repeat' && w !== '100%') || (ry !== 'no-repeat' && h !== '100%')) return null;
+    }
+    const out: RawBackground = { url: im.u, position: at(ps, i), size: sz, repeat: rp || 'repeat repeat' };
+    if (overlay !== undefined) out.overlay = overlay;
+    return out;
+  }
+  return null;
 }
 
 /** `list-style`: type || position || image; `none` sets whichever of type and image is not given */
