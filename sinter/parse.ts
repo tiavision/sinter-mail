@@ -12,8 +12,9 @@
 import { parseHTML, resolve } from '@tiavision/sinter-mail/parser';
 import type { RawElement, RawNode } from './raw.js';
 import { attr } from './raw.js';
-import { attrsOf, DROP, PROPERTIES, RENAME, TAGS, TEXT } from './tags.js';
-import type { Attrs, Body, Element, Node, ParseOptions, Property, Style, Tag } from './sinter.types.js';
+import { attrsOf, BACKGROUND_DISPLAYS, DROP, PROPERTIES, RENAME, TAGS, TEXT } from './tags.js';
+import type { RawBackground } from './css/index.js';
+import type { Attrs, Background, BackgroundLayer, Body, Element, Node, ParseOptions, Property, Style, Tag } from './sinter.types.js';
 
 /**
  * The tree of an email's HTML body under `options`. The same source and options give the same tree,
@@ -30,7 +31,7 @@ export function parse(html: string | null | undefined, options?: ParseOptions): 
  */
 export function parseOnce(html: string, options?: ParseOptions): Body {
   const o = optionsOf(options);
-  return frozen(build(html, { images: o.images, proxy: o.proxy, cidTemplate: o.cidTemplate, cidMap: pairs(o.cidMap), media: o.media, dataImages: o.dataImages, legacyDisplay: o.legacyDisplay }));
+  return frozen(build(html, { images: o.images, proxy: o.proxy, cidTemplate: o.cidTemplate, cidMap: pairs(o.cidMap), media: o.media, dataImages: o.dataImages, legacyDisplay: o.legacyDisplay, backgrounds: o.backgrounds }));
 }
 
 /**
@@ -42,9 +43,9 @@ const last = (() => {
   let h: string | undefined, p: ReturnType<typeof optionsOf> | undefined, v: Body | undefined;
   return (html: string, o: ReturnType<typeof optionsOf>): Body => {
     if (v && html === h && p && o.images === p.images && o.proxy === p.proxy && o.cidTemplate === p.cidTemplate && o.media === p.media && o.dataImages === p.dataImages
-      && o.legacyDisplay === p.legacyDisplay
+      && o.legacyDisplay === p.legacyDisplay && o.backgrounds === p.backgrounds
       && o.cidMap.length === p.cidMap.length && o.cidMap.every((x, i) => x === p!.cidMap[i])) return v;
-    const r = parseTree(html, o.images, o.proxy, o.cidTemplate, o.cidMap, o.media, o.dataImages, o.legacyDisplay);
+    const r = parseTree(html, o.images, o.proxy, o.cidTemplate, o.cidMap, o.media, o.dataImages, o.legacyDisplay, o.backgrounds);
     h = html; p = o; v = r;
     return r;
   };
@@ -59,13 +60,13 @@ const parseTree = (() => {
   const MAX = 4 * 1024 * 1024;
   const cache = new Map<string, Map<string, Body>>();
   let total = 0;
-  return (html: string, images: Images, proxy: string, cidTemplate: string, cidMap: string[], media: 'wide' | 'narrow', dataImages: number, legacyDisplay: boolean): Body => {
-    const key = `${images}|${media}|${dataImages}|${legacyDisplay ? 1 : 0}|${proxy.length}:${proxy}|${cidTemplate.length}:${cidTemplate}|${cidMap.map((s) => `${s.length}:${s}`).join('')}`;
+  return (html: string, images: Images, proxy: string, cidTemplate: string, cidMap: string[], media: 'wide' | 'narrow', dataImages: number, legacyDisplay: boolean, backgrounds: boolean): Body => {
+    const key = `${images}|${media}|${dataImages}|${legacyDisplay ? 1 : 0}${backgrounds ? 1 : 0}|${proxy.length}:${proxy}|${cidTemplate.length}:${cidTemplate}|${cidMap.map((s) => `${s.length}:${s}`).join('')}`;
     let of = cache.get(html);
     if (of) { cache.delete(html); cache.set(html, of); } else { cache.set(html, (of = new Map())); total += html.length; }
     let v = of.get(key);
     if (!v) {
-      of.set(key, (v = frozen(build(html, { images, proxy, cidTemplate, cidMap: pairs(cidMap), media, dataImages, legacyDisplay }))));
+      of.set(key, (v = frozen(build(html, { images, proxy, cidTemplate, cidMap: pairs(cidMap), media, dataImages, legacyDisplay, backgrounds }))));
       for (const [k] of cache) { if (total <= MAX || k === html) break; cache.delete(k); total -= k.length; }
     }
     return v;
@@ -103,6 +104,8 @@ interface Options {
   dataImages: number;
   /** drop RFC 9788's legacy display element (legacyDisplay()) */
   legacyDisplay: boolean;
+  /** keep background images (ParseOptions.backgrounds) */
+  backgrounds: boolean;
 }
 
 // ── Options ───────────────────────────────────────────────────────────────────────────────────────────
@@ -142,6 +145,8 @@ function optionsOf(options: ParseOptions | undefined) {
   if (typeof dataImages !== 'number' || !Number.isInteger(dataImages) || dataImages < 0) fail(`\`dataImages\` is a length in characters, not ${JSON.stringify(dataImages)}`);
   const legacyDisplay = o.legacyDisplay ?? false;
   if (typeof legacyDisplay !== 'boolean') fail(`\`legacyDisplay\` is a boolean, not ${JSON.stringify(legacyDisplay)}`);
+  const backgrounds = o.backgrounds ?? true;
+  if (typeof backgrounds !== 'boolean') fail(`\`backgrounds\` is a boolean, not ${JSON.stringify(backgrounds)}`);
   const encrypted = o.encrypted ?? false;
   if (typeof encrypted !== 'boolean') fail(`\`encrypted\` is a boolean, not ${JSON.stringify(encrypted)}`);
   const consent = o.consent ?? false;
@@ -153,7 +158,7 @@ function optionsOf(options: ParseOptions | undefined) {
   // `encrypted` and `consent` need no place of their own in last() or the cache key. Origins are counted either way.
   const effective: Images = encrypted && !consent ? 'block' : (images as Images);
   if (effective !== 'proxy') proxy = '';
-  return { images: effective, proxy, cidTemplate, cidMap, media: media as 'wide' | 'narrow', dataImages, legacyDisplay };
+  return { images: effective, proxy, cidTemplate, cidMap, media: media as 'wide' | 'narrow', dataImages, legacyDisplay, backgrounds };
 }
 
 const pairs = (flat: string[]) => {
@@ -222,14 +227,25 @@ interface Context {
   outlook: boolean;
   /** the links the element being read is inside: a title in one is left out */
   links: number;
+  /** the cascade's background layers, light and (where it differs) dark */
+  backgrounds: Map<RawElement, RawBackground>;
+  darkBackgrounds: Map<RawElement, RawBackground | null>;
+  /** what the backgrounds kept so far take of the body's budget (BACKGROUND_BUDGET): how many, and their `src` characters */
+  bgCount: number;
+  bgChars: number;
+  /**
+   * imageSrc's result per background: one per distinct value of the cascade (css/index.ts), the same object for
+   * every element it reaches; by object, as its URL, maybe long, would be compared as a key
+   */
+  bgSrcs: Map<RawBackground, { src?: string; origin?: string }>;
 }
 
 function build(html: string, o: Options): Body {
   const root = parseHTML(html);
   if (o.legacyDisplay) legacyDisplay(root);
-  const { styles, colorScheme, dark, darkStyles } = resolve(root, { media: o.media });
+  const { styles, colorScheme, dark, darkStyles, backgrounds, darkBackgrounds } = resolve(root, { media: o.media });
   const body = root.children.find((n): n is RawElement => n.type === 'element' && n.tag === 'body');
-  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, darkStyles, projected: new Map(), quoted: false, started: new Set(), outlook: false, links: 0 };
+  const cx: Context = { o, targets: new Set(), ids: new Set(), origins: new Set(), styles, darkStyles, projected: new Map(), quoted: false, started: new Set(), outlook: false, links: 0, backgrounds, darkBackgrounds, bgCount: 0, bgChars: 0, bgSrcs: new Map() };
   if (body) scan(body, cx);
   const children = body ? nodes(body, 'body', cx) : [];
   // the body's style is the root's: its text properties and its background, the <html> element's under it
@@ -282,7 +298,8 @@ function colored(body: Body): boolean {
   while (stack.length) {
     const n = stack.pop()!;
     if (n.type === 'text' || n.style.display === 'none') continue;
-    if (n.style.color || n.style['background-color']) return true;
+    // a background image is a colour of its own too: a light one under the page's light text would be unreadable
+    if (n.style.color || n.style['background-color'] || n.background) return true;
     for (const c of n.children) stack.push(c);
   }
   return false;
@@ -460,15 +477,21 @@ function element(el: RawElement, cx: Context): Element | null {
     }
     cx.links++;
   }
+  const resolvedDark = cx.darkStyles.get(el);
+  let dark: Style | undefined;
+  if (resolvedDark) {
+    // only what the tag binds, as its style; shared per resolved style and tag as projected() shares the style
+    const d = projected(resolvedDark, tag, cx);
+    for (const _ in d) { dark = d; break; }
+  }
+  // before the children, so that the budget goes in document order: a hero before the cells it holds
+  const bg = info.background && cx.o.backgrounds ? backgroundsOf(el, style, dark, cx) : null;
   const children = info.void ? NO_CHILDREN() : nodes(el, tag, cx);
   if (tag === 'a') cx.links--;
   const out: Element = { type: 'element', tag, attrs: F(kept), style, children };
-  const dark = cx.darkStyles.get(el);
-  if (dark) {
-    // only what the tag binds, as its style; shared per resolved style and tag as projected() shares the style
-    const d = projected(dark, tag, cx);
-    for (const _ in d) { out.dark = d; break; }
-  }
+  if (dark) out.dark = dark;
+  if (bg?.light) out.background = bg.light;
+  if (bg && bg.dark !== undefined) out.darkBackground = bg.dark;
   const part = partOf(el, tag);
   if (part) {
     out.part = part;
@@ -653,24 +676,134 @@ const PX = /^(?:0|\d*\.?\d+px)$/;
 
 /** an image's `src` under the options, and its origin counted */
 function image(el: RawElement, attrs: Attrs, cx: Context): void {
-  const src = (attr(el, 'src') ?? '').trim();
-  const { o } = cx;
+  const { src, origin } = imageSrc(attr(el, 'src') ?? '', cx.o);
+  if (origin !== undefined) cx.origins.add(origin);
+  if (src !== undefined) attrs.src = src;
+}
+
+/**
+ * What an image URL the email wrote becomes under the options, for an `<img>` and a background alike: its `src` (none
+ * when it is blocked or not an image), and the origin of a remote one, for the caller to count.
+ */
+function imageSrc(raw: string, o: Options): { src?: string; origin?: string } {
+  const src = raw.trim();
   if (/^cid:/i.test(src)) {
     const id = contentId(src.slice(4));
     const url = o.cidMap.get(id) ?? (o.cidTemplate ? o.cidTemplate.replace('{cid}', encodeURIComponent(id)) : undefined);
-    if (url !== undefined && appUrl(url)) attrs.src = url;
-    return;
+    return url !== undefined && appUrl(url) ? { src: url } : {};
   }
   if (/^data:/i.test(src)) {
     const v = src.replace(/\s/g, '');
-    if (RASTER.test(v) && v.length <= o.dataImages) attrs.src = v;
-    return;
+    return RASTER.test(v) && v.length <= o.dataImages ? { src: v } : {};
   }
   const u = absolute(src, ['http:', 'https:']);
-  if (!u) return;
-  cx.origins.add(u.origin);
-  if (o.images === 'allow') attrs.src = u.href;
-  else if (o.images === 'proxy') attrs.src = o.proxy.replace('{url}', encodeURIComponent(u.href));
+  if (!u) return {};
+  if (o.images === 'allow') return { src: u.href, origin: u.origin };
+  if (o.images === 'proxy') return { src: o.proxy.replace('{url}', encodeURIComponent(u.href)), origin: u.origin };
+  return { origin: u.origin };
+}
+
+// ── Background images ─────────────────────────────────────────────────────────────────────────────────
+// Drawn by <mail-body> as a decorative image under the element's content (docs/proposals/background-images.md).
+
+/**
+ * The background images a body may keep: how many, and how many characters of `src` in all. One rule of the email's
+ * stylesheet can give a 64 KB `data:` URL to ten thousand cells: one string here, hundreds of MB in a tree sent as JSON.
+ */
+const BACKGROUND_BUDGET = { count: 500, chars: 1024 * 1024 };
+const BACKGROUND_DISPLAY = new Set(BACKGROUND_DISPLAYS);
+
+/**
+ * `el`'s background images: `light`, and `dark` where the dark scheme shows another (or none), for a host whose style
+ * and dark style are `style` and `dark`; null for none
+ */
+function backgroundsOf(el: RawElement, style: Style, dark: Style | undefined, cx: Context): { light: Background | null; dark?: Background | null } | null {
+  const raw = cx.backgrounds.get(el);
+  const hasDark = cx.darkBackgrounds.has(el);
+  if (!raw && !hasDark) return null;
+  const light = raw ? keptBackground(raw, style, cx) : null;
+  // the dark scheme's: its own where the cascade gives one; else the light one, again only where the dark style gives
+  // the host a box the light one does not (the renderers check the display they show, so a box the dark style takes
+  // away needs nothing here)
+  if (!hasDark && (light || !dark)) return { light };
+  // checked as it is shown in the dark scheme: its style with its dark style laid over (build.ts, styleOf)
+  let shown = style;
+  if (dark) {
+    shown = {};
+    for (const p in style) if (!(p in dark)) shown[p as Property] = style[p as Property];
+    for (const p in dark) { const v = dark[p as Property]; if (v) shown[p as Property] = v; }
+  }
+  const d = hasDark ? cx.darkBackgrounds.get(el)! : raw!;
+  const other = d ? keptBackground(d, shown, cx) : null;
+  // the cascade gave the dark scheme its own only where it differs (and the same is the same object): not compared
+  // again, their URLs maybe long
+  if (light === null || other === null) return light === other ? { light } : { light, dark: other };
+  if (hasDark && d !== raw) return { light, dark: other };
+  return sameBackground(light, other) ? { light } : { light, dark: other };
+}
+
+const sameBackground = (a: Background | null, b: Background | null) => a === b || (a !== null && b !== null
+  && a.src === b.src && a.size === b.size && a.position === b.position && a.repeat === b.repeat && a.overlay === b.overlay);
+
+/**
+ * A background as the tree keeps it, or null: on a host with a box of its own (or hidden, as an `<img>` there keeps its
+ * `src`), not a pixel, within the budget, with a `src` the options allow. Dropped before the policy, it loads nothing
+ * and its origin is not counted; blocked by it, its origin is.
+ */
+function keptBackground(raw: RawBackground, style: Style, cx: Context): Background | null {
+  const display = style.display ?? '';
+  if (display !== 'none' && !BACKGROUND_DISPLAY.has(display)) return null;
+  if (pixel(style) || tiny(raw.size)) return null;
+  let found = cx.bgSrcs.get(raw);
+  if (!found) cx.bgSrcs.set(raw, (found = imageSrc(raw.url, cx.o)));
+  const { src, origin } = found;
+  const length = src?.length ?? 0;
+  if (cx.bgCount >= BACKGROUND_BUDGET.count || cx.bgChars + length > BACKGROUND_BUDGET.chars) return null;
+  if (origin !== undefined) cx.origins.add(origin);
+  if (src === undefined) return null;
+  cx.bgCount++;
+  cx.bgChars += length;
+  const out: Background = { src, size: raw.size, position: raw.position, repeat: raw.repeat, layer: layer(raw.size, raw.position) };
+  if (raw.overlay !== undefined) out.overlay = raw.overlay;
+  return F(out);
+}
+
+/** a size of at most 1 × 1 pixel (`0 0`, `1px 1px`): a beacon, drawn nowhere, as a pixel is */
+const tiny = (size: string) => size.split(' ').every((v) => v === '0' || (v.endsWith('px') && parseFloat(v) <= 1));
+
+/** `-<v>` of a percentage, `0%` as 0 */
+const negated = (v: string) => (parseFloat(v) === 0 ? '0' : `${num(-parseFloat(v))}%`);
+const num = (n: number) => String(Math.round(n * 1e4) / 1e4 || 0);
+
+/**
+ * The image's geometry in the host's padding box (the layer's wrapper) for a size and a position in their normal
+ * forms, so that it lands where CSS paints the background. `cover` and `contain` (and `100% 100%`) fill the box and
+ * place the image with object-fit and object-position, which take background-position's syntax. Otherwise the image
+ * has the size's width and height (`auto` its own) and, per axis, CSS's rule: the image's p% point on the box's p%
+ * point is `left: p%` and a translate of `-p%`; an offset from the far edge is `right` (or `bottom`).
+ */
+export function layer(size: string, position: string): BackgroundLayer {
+  if (size === 'cover' || size === 'contain' || size === '100% 100%') {
+    return F({ left: '0', top: '0', width: '100%', height: '100%', 'object-fit': size === '100% 100%' ? 'fill' : size, 'object-position': position });
+  }
+  const [w, h] = size.split(' ') as [string, string];
+  const [xe, xo, ye, yo] = position.split(' ') as [string, string, string, string];
+  const out: BackgroundLayer = { width: w, height: h, 'object-fit': 'fill' };
+  let tx = '0', ty = '0';
+  for (const [edge, off, start, end, x] of [[xe, xo, 'left', 'right', true], [ye, yo, 'top', 'bottom', false]] as const) {
+    let t = '0';
+    if (edge === start) {
+      out[start] = off;
+      if (off.endsWith('%')) t = negated(off);
+    } else if (off.endsWith('%')) {
+      const p = `${num(100 - parseFloat(off))}%`;
+      out[start] = p;
+      t = negated(p);
+    } else out[end] = off;
+    if (x) tx = t; else ty = t;
+  }
+  if (tx !== '0' || ty !== '0') out.translate = `${tx} ${ty}`;
+  return F(out);
 }
 
 export type { RawNode };

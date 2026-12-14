@@ -3,10 +3,11 @@
 // What it may write is what the generated components may write, from the same table (tags.ts): an element whose tag
 // is a key of TAGS (createElement with a name from the table, never from the tree), the attributes attrsOf(tag) names
 // (a URL attribute only with an allowed scheme: sinter's attrAllowed), the properties TAGS[tag].props names (style.setProperty, never a
-// style attribute; no value that could load a URL), text as text nodes. No markup is parsed.
+// style attribute; no value that could load a URL), text as text nodes. No markup is parsed. A background image is a
+// decorative <img> under a host's content (drawBackground), its `src` through attrAllowed, its styles a fixed list.
 import { attrAllowed, styleAllowed } from '@tiaforge-ui/sinter';
-import { attrsOf, TAGS } from './tags.js';
-import type { Body, Element as El, Node as TreeNode, Style, Tag } from './sinter.types.js';
+import { attrsOf, BACKGROUND_DISPLAYS, TAGS } from './tags.js';
+import type { Background, Body, Element as El, Node as TreeNode, Style, Tag } from './sinter.types.js';
 
 const has = Object.prototype.hasOwnProperty;
 
@@ -140,6 +141,8 @@ function node(n: El, parent: Node): void {
   const e = open(n, tag);
   if (tag === 'table') table(n, e);
   else if (!info.void) flow(n, e);
+  // after the children: flow() writes a lone text child as textContent, which would remove it
+  drawBackground(n, tag, e);
   parent.appendChild(e);
 }
 /** a table's structure, as mail-table writes it: caption, colgroup and its cols, the sections, rows and cells */
@@ -156,12 +159,63 @@ function table(n: El, e: HTMLElement): void {
       for (const r of s.children) {
         if (!shown(r)) continue;
         const tr = open(r, 'tr');
-        for (const d of r.children) if (shown(d)) { const c = open(d, d.tag === 'th' ? 'th' : 'td'); flow(d, c); tr.appendChild(c); }
+        for (const d of r.children) if (shown(d)) { const t = d.tag === 'th' ? 'th' : 'td'; const c = open(d, t); flow(d, c); drawBackground(d, t, c); tr.appendChild(c); }
         sec.appendChild(tr);
       }
       e.appendChild(sec);
     }
   }
+}
+
+// ── Background images ─────────────────────────────────────────────────────────────────────────────────
+// As the generated components draw them (scripts/build-components.mjs): a wrapper filling the host's padding box, under
+// its content and clipped to it, holding the image and the overlay. A tree from JSON may hold anything: the host is
+// checked again (its tag, and a display that gives it a box, else the layer would be placed against whatever is
+// positioned outside the email), and only a fixed list of the layer's keys is read, each value a string.
+
+const BOXED = new Set<unknown>(BACKGROUND_DISPLAYS);
+const LAYER_KEYS = ['left', 'right', 'top', 'bottom', 'width', 'height', 'translate', 'object-fit', 'object-position'] as const;
+const FILL: [string, string][] = [['position', 'absolute'], ['top', '0'], ['right', '0'], ['bottom', '0'], ['left', '0'], ['display', 'block']];
+const WRAPPER: [string, string][] = [...FILL, ['overflow', 'clip'], ['clip-path', 'inset(0)'], ['border-radius', 'inherit'], ['z-index', '-1'], ['pointer-events', 'none'], ['user-select', 'none'], ['-webkit-user-select', 'none']];
+const IMAGE: [string, string][] = [['position', 'absolute'], ['display', 'block'], ['margin', '0'], ['border', '0'], ['padding', '0'], ['max-width', 'none'], ['max-height', 'none'], ['min-width', '0'], ['min-height', '0']];
+
+/** the background `n` shows in the current build's scheme: its dark one where the build is dark and it has one */
+function backgroundIn(n: El): Background | null {
+  let b: unknown = n.background;
+  if (n.darkBackground !== undefined) {
+    metDark = true;
+    if (typeof scheme === 'function') scheme = scheme();
+    if (scheme === 'dark') b = n.darkBackground;
+  }
+  return b && typeof b === 'object' && typeof (b as Background).src === 'string' ? (b as Background) : null;
+}
+
+/** `e`'s background image, as its first child, where `n` has one, its tag may and its display gives it a box */
+function drawBackground(n: El, tag: Tag, e: HTMLElement): void {
+  if (!TAGS[tag].background || (n.background === undefined && n.darkBackground === undefined)) return;
+  if (!BOXED.has(styleOf(n).display ?? '')) return;
+  const b = backgroundIn(n);
+  if (!b) return;
+  const img = doc.createElement('img');
+  const wrapper = doc.createElement('span');
+  wrapper.setAttribute('aria-hidden', 'true');
+  for (const [p, v] of WRAPPER) put(wrapper.style, p, v);
+  img.setAttribute('alt', '');
+  for (const [p, v] of IMAGE) put(img.style, p, v);
+  const layer = (b.layer && typeof b.layer === 'object' ? b.layer : {}) as Record<string, unknown>;
+  for (const k of LAYER_KEYS) { const v = layer[k]; if (typeof v === 'string') put(img.style, k, v); }
+  // a `src` sinter refuses is left out, as the templates leave it: the layer is there, empty (a parsed tree has none)
+  if (attrAllowed(img, 'src', b.src)) img.setAttribute('src', b.src);
+  wrapper.appendChild(img);
+  if (typeof b.overlay === 'string' && b.overlay !== '') {
+    const o = doc.createElement('span');
+    for (const [p, v] of FILL) put(o.style, p, v);
+    put(o.style, 'background-color', b.overlay);
+    wrapper.appendChild(o);
+  }
+  put(e.style, 'position', 'relative');
+  put(e.style, 'isolation', 'isolate');
+  e.insertBefore(wrapper, e.firstChild);
 }
 
 /**

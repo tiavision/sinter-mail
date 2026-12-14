@@ -122,6 +122,9 @@ const wh = (out: Assignment[], el: RawElement, nonzero: boolean) => {
 // without a prototype: looked up by what the email wrote (`align=constructor`)
 const VA: Record<string, string> = Object.assign(Object.create(null), { top: 'top', middle: 'middle', absmiddle: 'middle', center: 'middle', bottom: 'baseline', absbottom: 'bottom', baseline: 'baseline', texttop: 'text-top' });
 
+/** the elements whose `background` attribute is a background image (HTML's rendering section) */
+const BACKGROUND_ATTR = new Set(['body', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th']);
+
 /** no hints: shared, never written to */
 const NONE: readonly Assignment[] = [];
 
@@ -131,6 +134,11 @@ export function hints(e: Info, cx: HintContext): readonly Assignment[] {
   // every hint comes from an attribute but <center>'s and what a cell takes from its table
   if (el.attrs.length === 0 && el.tag !== 'center' && el.tag !== 'td' && el.tag !== 'th') return NONE;
   const out: Assignment[] = [];
+  // HTML's `background` attribute: the URL of a background image, on the body and a table's parts
+  if (BACKGROUND_ATTR.has(el.tag)) {
+    const v = attr(el, 'background')?.trim();
+    if (v) out.push(['background-image', JSON.stringify([{ u: v }])]);
+  }
   switch (el.tag) {
     case 'body': {
       bg(out, el);

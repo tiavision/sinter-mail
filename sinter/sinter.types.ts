@@ -89,8 +89,44 @@ export interface Element {
    * template rendering (a body known at build time, or the `link` and `image` slots filled) shows `style` alone.
    */
   dark?: Style;
+  /**
+   * Its background image, on a block or a cell (sinter/tags.ts, `background`), with a `src` the options allow: the
+   * first `url()` layer of its `background`, `background-image` or `background` attribute. <mail-body> draws it under
+   * the element's content, as a decorative image clipped to its box (docs/mail.md, Background images).
+   */
+  background?: Background;
+  /**
+   * Its background image where it is shown in the dark scheme, when the email's `prefers-color-scheme: dark` rules
+   * change it: another one, or null for none. Absent: the same as `background`. `<mail-body>`'s script draws it where
+   * its root is shown dark; the template rendering draws no background on an element that has one.
+   */
+  darkBackground?: Background | null;
   children: Node[];
 }
+
+/** a background image, as mail.parse keeps it (Element.background) */
+export interface Background {
+  /** the image's URL under `images`, `proxy`, `cid` and `dataImages`, as an `<img>`'s `src` */
+  src: string;
+  /** `background-size`: `cover`, `contain`, or the width and height (`auto` for the image's own) */
+  size: string;
+  /** `background-position`, four values: `left|right <offset> top|bottom <offset>` */
+  position: string;
+  /** `background-repeat`, per axis (`repeat`, `no-repeat`, `space`, `round`): the image is drawn once whatever it says */
+  repeat: string;
+  /** a translucent colour drawn over the image: a gradient of one colour in a layer above it */
+  overlay?: string;
+  /**
+   * How <mail-body> draws it: the image's geometry in the element's padding box, derived from the fields above. A
+   * renderer's detail, which may change with the way backgrounds are drawn.
+   */
+  layer: BackgroundLayer;
+}
+
+/** the image's properties in the layer <mail-body> draws a background as (Background.layer) */
+export type BackgroundLayer = {
+  [P in 'left' | 'right' | 'top' | 'bottom' | 'width' | 'height' | 'translate' | 'object-fit' | 'object-position']?: string;
+};
 
 export type Node = Element | Text;
 
@@ -153,6 +189,12 @@ export interface ParseOptions {
    * `images.origins` is reported either way. `cid:` and `data:` images are unaffected. Default false.
    */
   encrypted?: boolean;
+  /**
+   * keep background images (default true): drawn as decorative images under the element's content, under the same
+   * `images`, `proxy`, `cid` and `dataImages` as `<img>`, but not through `<mail-body>`'s `image` slot. False leaves them
+   * out (and their origins out of `images.origins`).
+   */
+  backgrounds?: boolean;
   /** with `encrypted`: the reader asked to load this message's remote images (their click, never a standing setting) */
   consent?: boolean;
 }

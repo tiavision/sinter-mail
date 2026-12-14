@@ -23,11 +23,11 @@ import { hints, legacyColor } from './hints.js';
 import { matchMedia, type Media, type Scheme } from './media.js';
 import { parseDeclarations, parseStylesheet, rules as parseRules, type Declaration, type Rule } from './parse.js';
 import { bucketKey, exhausted, indexTree, matches, parseSelectorList, type Budget, type Complex, type Info } from './selectors.js';
-import { expand, joinOverflow, joinTextDecoration, type Assignment, type Longhand } from './values.js';
+import { BACKGROUND_LONGHANDS, expand, joinOverflow, joinTextDecoration, pickBackground, type Assignment, type Longhand, type RawBackground } from './values.js';
 
 export { matchMedia } from './media.js';
 export { parseStylesheet, parseDeclarations } from './parse.js';
-export { expand } from './values.js';
+export { expand, type RawBackground } from './values.js';
 export { tokenize } from './tokenize.js';
 
 export interface ResolveOptions {
@@ -50,6 +50,10 @@ export interface Resolved {
    * only, with their dark value ('' where the dark scheme has none)
    */
   darkStyles: Map<RawElement, Style>;
+  /** per element, the background layer it shows under its content in the light scheme (pickBackground), where it has one */
+  backgrounds: Map<RawElement, RawBackground>;
+  /** per element whose dark scheme shows another background layer than the light one: that one, or null for none */
+  darkBackgrounds: Map<RawElement, RawBackground | null>;
 }
 
 // every tracked longhand by number: an element's values are an array, not a map, since a hostile
@@ -57,7 +61,7 @@ export interface Resolved {
 const LONGHANDS: Longhand[] = [
   ...(PROPERTIES.filter((p) => p !== 'text-decoration' && p !== 'overflow') as Longhand[]),
   'text-decoration-line', 'text-decoration-style', 'text-decoration-color', 'overflow-x', 'overflow-y',
-  'color-scheme',
+  'color-scheme', ...BACKGROUND_LONGHANDS,
 ];
 const ID = new Map(LONGHANDS.map((l, i) => [l, i]));
 
@@ -70,6 +74,47 @@ const COLORS = new Map<number, string>([
 ].map(([l, v]) => [ID.get(l as Longhand)!, v]));
 const WIDE = new Set(['inherit', 'initial', 'unset']);
 const SCHEME = ID.get('color-scheme')!;
+const [BG_IMAGE, BG_POSITION, BG_SIZE, BG_REPEAT] = BACKGROUND_LONGHANDS.map((l) => ID.get(l)!);
+
+/**
+ * The long values of the background longhands, during a resolve (`long.values`): in the cascade, each is a short token (TOKEN and its
+ * index here), set by compiled(). V8 hashes a string over about 16 K characters by its length alone, so long values
+ * of one length (a `data:` URL in a light rule, another in a dark one) are compared character by character wherever
+ * one is a Map key or compared: per element, the parse would grow as elements × the value's length.
+ */
+const long: { values: string[] | null } = { values: null };
+const TOKEN = '\u0001', LONG = 256;
+const BACKGROUND_IDS = new Set<number>([BG_IMAGE, BG_POSITION, BG_SIZE, BG_REPEAT]);
+/** a background longhand's value as pickBackground reads it */
+const real = (v: string | undefined) => (v !== undefined && v.startsWith(TOKEN) ? long.values![Number(v.slice(1))]! : v);
+
+/** pickBackground's results by their four longhands (short strings: tokens for long ones), per resolve */
+type BackgroundMemo = Map<string, Map<string | undefined, Map<string | undefined, Map<string | undefined, RawBackground | null>>>>;
+/** the background layer of a cascade's values, or null (none written, or none drawn); read once per distinct value */
+function backgroundOf(values: (string | undefined)[], memo: BackgroundMemo): RawBackground | null {
+  const image = values[BG_IMAGE];
+  if (image === undefined) return null;
+  const position = values[BG_POSITION], size = values[BG_SIZE], repeat = values[BG_REPEAT];
+  let a = memo.get(image);
+  if (!a) memo.set(image, (a = new Map()));
+  let b = a.get(position);
+  if (!b) a.set(position, (b = new Map()));
+  let c = b.get(size);
+  if (!c) b.set(size, (c = new Map()));
+  let r = c.get(repeat);
+  if (r === undefined) c.set(repeat, (r = pickBackground(real(image), real(position), real(size), real(repeat))));
+  return r;
+}
+/** whether two backgrounds are the same; by pair, once (each is one object per distinct value, its URL maybe long) */
+function sameBackground(a: RawBackground | null, b: RawBackground | null, memo: WeakMap<RawBackground, WeakMap<RawBackground, boolean>>): boolean {
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  let m = memo.get(a);
+  if (!m) memo.set(a, (m = new WeakMap()));
+  let same = m.get(b);
+  if (same === undefined) m.set(b, (same = a.url === b.url && a.position === b.position && a.size === b.size && a.repeat === b.repeat && a.overlay === b.overlay));
+  return same;
+}
 
 // the schemes a rule applies in, as bits
 const LIGHT = 1, DARK = 2, BOTH = LIGHT | DARK;
@@ -133,6 +178,15 @@ export function resolveStyles(root: RawElement, options: ResolveOptions): Map<Ra
 
 /** the styles of resolveStyles(), and what the email says about colour schemes */
 export function resolve(root: RawElement, options: ResolveOptions): Resolved {
+  long.values = [];
+  try {
+    return resolved(root, options);
+  } finally {
+    long.values = null;
+  }
+}
+
+function resolved(root: RawElement, options: ResolveOptions): Resolved {
   const media = options.media;
   /** the schemes a media query list matches in, within `outer` */
   const schemesOf = (list: Parameters<typeof matchMedia>[0], outer: number) =>
@@ -201,8 +255,12 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
 
   const out = new Map<RawElement, Style>();
   const darkStyles = new Map<RawElement, Style>();
+  const backgrounds = new Map<RawElement, RawBackground>();
+  const darkBackgrounds = new Map<RawElement, RawBackground | null>();
   const values: (string | undefined)[] = new Array(LONGHANDS.length);
   const dark: (string | undefined)[] = new Array(LONGHANDS.length);
+  const bgMemo: BackgroundMemo = new Map();
+  const sameMemo = new WeakMap<RawBackground, WeakMap<RawBackground, boolean>>();
   const colorScheme = new Set<string>();
   let anyDark = false;
   for (const el of metas) {
@@ -276,6 +334,8 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
       if (known !== undefined) {
         if (known) out.set(e.el, known);
         if (n.dark) darkStyles.set(e.el, n.dark);
+        if (n.bg) backgrounds.set(e.el, n.bg);
+        if (n.darkBg !== undefined) darkBackgrounds.set(e.el, n.darkBg);
         continue;
       }
     }
@@ -285,6 +345,8 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
     let h = hinted.get(hkey);
     if (!h) hinted.set(hkey, (h = compiled(hs)));
     cascade(values, LIGHT, own, candidates, h, seen);
+    const bg = backgroundOf(values, bgMemo);
+    let darkBg: RawBackground | null | undefined;
     // rules of one scheme only: the dark cascade too, and the colours that differ as light-dark()
     let split = false;
     for (let i = 0; i < candidates.length; i++) if (candidates[i].schemes !== BOTH) { split = true; break; }
@@ -292,7 +354,10 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
     let other: (string | undefined)[] | null = null;
     if (split) {
       cascade(dark, DARK, own, candidates, h, seen);
-      for (let i = 0; i < values.length; i++) if (i !== SCHEME && !COLORS.has(i) && values[i] !== dark[i]) { other = dark; break; }
+      const d = backgroundOf(dark, bgMemo);
+      if (!sameBackground(bg, d, sameMemo)) darkBg = d;
+      // the background's longhands are not styles: darkBg has them
+      for (let i = 0; i < values.length; i++) if (i !== SCHEME && !COLORS.has(i) && !BACKGROUND_IDS.has(i) && values[i] !== dark[i]) { other = dark; break; }
       for (const [i, initial] of COLORS) {
         const l = values[i], d = dark[i];
         if (l === d || (l !== undefined && WIDE.has(l)) || (d !== undefined && WIDE.has(d))) continue;
@@ -317,12 +382,14 @@ export function resolve(root: RawElement, options: ResolveOptions): Resolved {
       if (style) for (const p in style) if (d[p as keyof Style] === undefined) { diff[p as keyof Style] = ''; any = true; }
       if (any) darkStyle = diff;
     }
-    if (at) { at.style = style; at.dark = darkStyle; }
+    if (at) { at.style = style; at.dark = darkStyle; at.bg = bg; at.darkBg = darkBg; }
     if (style) out.set(e.el, style);
     if (darkStyle) darkStyles.set(e.el, darkStyle);
+    if (bg) backgrounds.set(e.el, bg);
+    if (darkBg !== undefined) darkBackgrounds.set(e.el, darkBg);
   }
   const schemes = (['light', 'dark'] as const).filter((s) => colorScheme.has(s));
-  return { styles: out, colorScheme: schemes, dark: anyDark, darkStyles };
+  return { styles: out, colorScheme: schemes, dark: anyDark, darkStyles, backgrounds, darkBackgrounds };
 }
 
 /** an inline style's text: its declarations, compiled when first needed, and the styles computed with it */
@@ -339,9 +406,12 @@ interface Node {
   style: Style | null | undefined;
   /** its dark scheme's other values than colours (Resolved's darkStyles), null for none */
   dark?: Style | null;
+  /** its background layer, and its dark scheme's when that differs (undefined: the same) */
+  bg?: RawBackground | null;
+  darkBg?: RawBackground | null;
   next: Map<number, Node> | null;
 }
-const node = (): Node => ({ style: undefined, dark: null, next: null });
+const node = (): Node => ({ style: undefined, dark: null, bg: null, darkBg: undefined, next: null });
 
 /** no entries: shared, never written to */
 const NO_ENTRIES: Entry[] = [];
@@ -424,7 +494,10 @@ function compiled(list: readonly Assignment[]): Compiled {
     if (mask[w] & bit) continue;
     mask[w] |= bit;
     props.push(id);
-    values.push(list[i][1]);
+    const v = list[i][1];
+    // a long background value as a token (long.values); compiled only during a resolve
+    if (v.length > LONG && BACKGROUND_IDS.has(id) && long.values) values.push(TOKEN + (long.values.push(v) - 1));
+    else values.push(v);
   }
   props.reverse();
   values.reverse();

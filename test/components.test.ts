@@ -100,3 +100,22 @@ test('every attribute and property of the table is bound where its tag renders, 
   expect(read(join(DIR, 'internal/mail-a.html'))).toContain(`<a target="_blank" rel="noopener noreferrer" data-mail-link data-sn-attr="{ dir: node.attrs.dir, lang: node.attrs.lang, title: node.attrs.title, id: node.attrs.id ? 'mail-' + node.attrs.id : null, href: node.attrs.href }"`);
   expect(read(join(DIR, 'internal/mail-img.html'))).toContain('srcset: null');
 });
+
+test('a background\'s host checks the tree again and holds the layer first, with every style bound on bg; no other tag has one', () => {
+  for (const [file, v] of [['internal/mail-div.html', 'node'], ['internal/mail-table.html', 'd']] as const) {
+    const m = markup(join(DIR, file));
+    expect(m, file).toContain(`data-sn-let="{ display: ${v}.style.display ?? '', box: typeof display === 'string' && `);
+    expect(m, file).toContain(`bg: box && ${v}.darkBackground === undefined && typeof ${v}.background?.src === 'string' ? ${v}.background : null }"`);
+    expect(m, file).toContain('<template data-sn-if="bg"><span aria-hidden="true"');
+    // the host's two
+    expect(m, file).toContain("position: bg ? 'relative' : null, isolation: bg ? 'isolate' : null");
+    // the layer's keys only as strings, the overlay only as a non-empty one
+    expect(m, file).toContain("left: typeof bg.layer?.left === 'string' ? bg.layer?.left : null");
+    expect(m, file).toContain(`data-sn-if="typeof bg.overlay === 'string' && bg.overlay !== ''"`);
+    // clipped to the host (clip-path too, for engines without overflow: clip), under its content, out of reach of clicks
+    expect(m, file).toMatch(/overflow: bg \? 'clip' : null, 'clip-path': bg \? 'inset\(0\)' : null.*'z-index': bg \? '-1' : null.*'pointer-events': bg \? 'none' : null/);
+  }
+  // the cell holds it before its content
+  expect(markup(join(DIR, 'internal/mail-table.html'))).toMatch(/<td data-sn-let="[^"]*"[^>]*><template data-sn-if="bg">/);
+  for (const f of ['internal/mail-span.html', 'internal/mail-a.html', 'internal/mail-img.html']) expect(markup(join(DIR, f)), f).not.toContain('data-sn-let');
+});

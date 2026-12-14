@@ -207,7 +207,7 @@ export function unquoted(body: Body): Body {
     const n = top.from[top.k++]!;
     if (n.type === 'text') { top.to.push(n); continue; }
     if (n.part === 'quote') { left = true; continue; }
-    if (n.tag === 'img') images = true;
+    if (n.tag === 'img' || n.background) images = true;
     const el: Element = { ...n, children: [] };
     top.to.push(el);
     stack.push({ from: n.children, to: el.children, k: 0 });

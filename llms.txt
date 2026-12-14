@@ -25,12 +25,12 @@ Setup: `sinter({ libraries: ['@tiavision/sinter-mail'] })`; `export * as mail fr
 - `<mail-body>` slots: `link` (`$slot.node`, its children through `<slot></slot>`; no `mail-link` event then) and `image` (`$slot.node.attrs.src` absent when blocked).
 - `mail.progressive(tree)`: deprecated, gives the tree back as it is; `<mail-body>` renders a long body whole, quickly, through its script builder.
 
-Styles: the email's own win over the page's (inline); the page fills in what the email does not set (fonts, link colours). Kept: colours, fonts, text, box, borders, tables, display, float. Never: position, url(), web fonts, :hover, negative margins.
+Styles: the email's own win over the page's (inline); the page fills in what the email does not set (fonts, link colours). Kept: colours, fonts, text, box, borders, tables, display, float. Never: position, url() in a style, web fonts, :hover, negative margins. Background images (on blocks and cells, the first url() layer) are kept apart as element.background and drawn as a decorative image under the content, under the same images/proxy/cid policy; `backgrounds: false` leaves them out.
 
 CSP: rendered in the browser, nothing beyond `script-src 'self'; style-src 'self'`. Folded at build time (file: emails): `style-src-attr 'unsafe-inline'`.
 
 MIME: bounded (32 levels, 1,000 parts, 8 nested messages, 16 steps, 256 MiB per call, payload 64 MiB), no throw on malformed mail, encoded words decoded only after tokenizing, controls removed from decoded values, filenames made safe, a blocking problem near crypto means no step and no badge.
 
-Security: a link's tooltip is its target, nothing runs (no script, handler, javascript: link, SVG, form, iframe), nothing loads without the app (images blocked or through its proxy, no CSS url()), nothing leaves the email's box, no class or stylesheet reaches the page, ids only for in-email links (prefixed mail-), `role` only as `presentation`/`none` on a layout table.
+Security: a link's tooltip is its target, nothing runs (no script, handler, javascript: link, SVG, form, iframe), nothing loads without the app (images and background images blocked or through its proxy, no CSS url() in a style), nothing leaves the email's box, no class or stylesheet reaches the page, ids only for in-email links (prefixed mail-), `role` only as `presentation`/`none` on a layout table.
 
 Guide: docs/mail.md. Design: docs/proposals/sinter-mail.md, docs/proposals/sinter-mail-mime.md.

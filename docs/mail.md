@@ -79,6 +79,7 @@ sinter's, and the email is painted about 50 ms sooner than when the browser pars
 | `legacyDisplay` | `true`, `false` (default) | the part has `hp-legacy-display="1"` in an encrypted payload (RFC 9788; a `mail.mime` part's `legacyDisplay`): every `div` in the body with class `header-protection-legacy-display` is left out with its content. Without the option a class drops nothing |
 | `encrypted` | `true`, `false` (default) | the body was decrypted (a `mail.mime` part's `protection.encrypted`): remote images are blocked whatever `images` says (no request a decrypted body makes on its own), `images.origins` still listed. `cid:` and `data:` images are unaffected |
 | `consent` | `true`, `false` (default) | with `encrypted`: the reader clicked "show images" for this message; `images` applies again. Never a standing per-sender setting ([Images in decrypted parts](#images-in-decrypted-parts)) |
+| `backgrounds` | `true` (default), `false` | keep background images, drawn under the element's content ([Background images](#background-images)); `false` leaves them out, their origins out of `images.origins` |
 
 An invalid option throws at each call (`mail.parse: \`images\` is 'block', 'allow' or 'proxy', not …`). The
 same source and options give the same tree, frozen and shared: change a copy (`structuredClone(body)`).
@@ -124,8 +125,8 @@ There is no stylesheet. `mail.parse` resolves each element's styles, as a browse
 It keeps 60 properties (colours, fonts, text, box, borders, table layout, display, float), each
 value re-serialized. Selectors with `:hover`, `:focus`, `::before` and the like never match; `@media` rules
 are evaluated at the `media` option's width (and `prefers-color-scheme` for both schemes, below); `@import`, `@font-face`, `@keyframes` and `@supports` are
-dropped. Never kept: `position`, `z-index`, `transform`, `url()` in any value (background images
-included), `var()`, `calc()`, negative margins (written as 0; an inline image's small negative
+dropped. Never kept: `position`, `z-index`, `transform`, `url()` in any value (a background image is kept
+apart from the styles, and drawn as an image: [Background images](#background-images)), `var()`, `calc()`, negative margins (written as 0; an inline image's small negative
 `margin-bottom`, an icon lowered onto the middle of its line, is written as the `vertical-align` that lowers it
 as far).
 
@@ -223,8 +224,49 @@ alone, the light layout. The `<body>`'s own non-colour properties keep their lig
 Emails also keep a dark background as a gradient of one colour (`background: linear-gradient(#202124, #202124)`,
 which clients that invert colours leave alone). In the `background` shorthand, a gradient of one opaque colour as
 its only layer, with nothing that keeps it from covering the box (a size, a position, `no-repeat`), is kept as its
-colour; a gradient in `background-image` is not, and a `background-size` or `background-repeat` written apart
-from the shorthand is not seen.
+colour, and so is one as the top layer above others (it covers them); a gradient in `background-image` is not.
+
+## Background images
+
+An element's background image (`background`, `background-image`, the `background` attribute on a cell) is kept on
+blocks and table cells (`div`, `p`, `center`, `section`, `article`, `header`, `footer`, `main`, `aside`, `nav`, `figure`,
+`blockquote`, `address`, `h1`–`h6`, `td`, `th`) as `element.background`: its `src`, `size`, `position`, `repeat`,
+and `layer`, how `<mail-body>` draws it. No style can hold a URL (sinter refuses `url()` in any style value), so
+`<mail-body>` draws it as a decorative `<img alt="">` in a box that fills the element's padding box, under its
+content (`z-index: -1` in the element, which it makes `position: relative` and `isolation: isolate`) and clipped to
+it: where CSS would paint it, as the browser tests compare pixel by pixel, without a click, a selection or a screen
+reader reaching it.
+
+- **The same policy as an image.** Blocked by default (its origin in `images.origins`), allowed, or through your
+  proxy; `cid:` through your map or template; raster `data:` within `dataImages`; none from a decrypted body without
+  consent. Not through the `image` slot: an app that enforces something in its `image` fill sets `backgrounds:
+  false`, or relies on `images` and `proxy`, which apply to backgrounds too.
+- **One image, as CSS shows it.** The first `url()` layer, drawn only where what is above it lets it show: `none`,
+  or one gradient of one translucent colour (a darkened hero under light text), drawn over it. Under an opaque one, or
+  another image, none is drawn, and the background colour shows, as without backgrounds.
+- **Drawn once.** Where the email leaves the repeat at its default, the image is drawn once, where the first tile
+  would be: right for a hero sized to its box. Where it writes a repeat and tiles would show (a texture), none is
+  drawn.
+- **On a box.** Not on an inline element or a table, row or row group (nothing can stand inside a table's
+  structure), nor on the body. A tracking pixel's (a box, or the image's size, of 1 × 1 or less) is left out, as an image's is; as with
+  an image, nothing else marks a beacon, so under `images: 'allow'` a background on an element of no height loads:
+  a reason to proxy.
+- **Bounded.** At most 500 per body, in document order, and 1 MiB of their URLs in all; of a value's layers, 32
+  are read.
+- **Dark.** A background the email's `prefers-color-scheme: dark` rules change is `element.darkBackground` (`null`
+  for none). `<mail-body>`'s script draws the one of the scheme the root is shown in, as it applies `dark` styles;
+  the template rendering draws none on such an element (its colours follow the scheme, and could be unreadable on
+  the light image).
+- **An email with a background image has colours of its own** (`body.light`, a light canvas on a dark page).
+
+What differs from CSS: no tiling (above); under a border, CSS paints the background where the layer does not (a
+solid border hides it); `background-attachment: fixed` scrolls; the image of an element that scrolls
+(`overflow: auto`) scrolls with its content; an image that fails to load shows nothing, not the layer under it;
+printing prints it. And the paint order: an element with a background is positioned, so it paints over a float
+before it that reaches into its box (`<img align=left>`), where CSS paints the float on top (where the float is a
+linked image, the element, not the link, takes the clicks there), and over an element of
+your page before the email that is positioned without a `z-index` (a `position: sticky` header): give such an
+element a `z-index`.
 
 ## Quoted history and signatures
 
@@ -1155,12 +1197,13 @@ What `mail.parse` guarantees, whatever the email:
 - **Nothing runs.** No script, handler, `javascript:` or `data:` link, SVG, form or iframe survives; the
   tree has no way to hold one (each tag's attributes are a fixed list, written as literal keys), and
   sinter's runtime checks every URL it sets once more.
-- **Nothing loads without your consent.** Remote images only under `'allow'` or through your proxy; no
-  CSS `url()`, `@import` or `@font-face`; no other element that loads.
+- **Nothing loads without your consent.** Remote images, background images included, only under `'allow'` or
+  through your proxy; no CSS `url()` in a style, no `@import` or `@font-face`; no other element that loads.
 - **A link's tooltip is its target.** Its `title` is its `href`, never one the email wrote on it or inside it.
   Comparing what a link's text claims with where it goes is `mail.checkLink`'s and the `mail-link` event's, for
   the app to act on ([Links and attachments that may not be what they say](#links-and-attachments-that-may-not-be-what-they-say)).
-- **Nothing reaches outside the email's box.** No `position` or negative margins; the `mail-box` clips what
+- **Nothing reaches outside the email's box.** No `position` from the email (a background image's layer is
+  positioned by the library, inside its element, and clipped to it) and no negative margins; the `mail-box` clips what
   still would paint outside it (a tall child of a `height: 0` box, a huge glyph on a `line-height: 0` line,
   a too-wide right float or `dir="rtl"` table, an outside list marker, text run back by negative
   `letter-spacing`); no stylesheet, so no rule of the email applies to the page; no classes; ids only as
@@ -1191,8 +1234,8 @@ What `mail.mime` guarantees, whatever the message:
 
 ## Limits
 
-- Only the email's own styles and the browser's: no `:hover`, no animation, no web fonts, no background
-  images.
+- Only the email's own styles and the browser's: no `:hover`, no animation, no web fonts. Background images as
+  [above](#background-images): one per element, not tiled, not on tables, rows or the body.
 - `@media` is decided at parse time, for one width (`media`), not as the reader resizes: parse again with
   the other `media` to switch, when [`<mail-width>`](#the-readers-width-mail-width) says so. Only the colour scheme follows the page: colours by `light-dark()`, what dark rules change besides colours by
   `<mail-body>`'s script (its template rendering shows the light layout).
