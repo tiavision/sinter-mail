@@ -517,28 +517,37 @@ const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy
 const NOT_FAMILY = new Set(['inherit', 'initial', 'unset', 'default', 'revert', 'revert-layer']);
 
 /**
+ * The families kept of a list, and the longest name kept. No font is named in more than a few dozen characters, and
+ * no list reaches its sixteenth family; a value of a megabyte would be on every element a rule reaches: read again
+ * for each in the cascade, and written into the tree each time. A browser skips a family it has not got, so leaving
+ * out a name no font has, or families after the sixteenth, changes nothing on the screen.
+ */
+const MAX_FAMILIES = 16, MAX_FAMILY_NAME = 128;
+
+/**
  * A font-family list: each family a string or a run of identifiers, written back as a string (a generic
- * family as its keyword). A family that cannot be written without an escape is left out of the list.
+ * family as its keyword). A family that cannot be written without an escape is left out of the list, as is one
+ * named longer than MAX_FAMILY_NAME, or after the first MAX_FAMILIES.
  */
 export function fontFamily(items: CV[]): string | null {
   const out: string[] = [];
+  const keep = (name: string) => {
+    if (out.length >= MAX_FAMILIES || name.length > MAX_FAMILY_NAME) return;
+    const q = quote(name);
+    if (q !== null) out.push(q);
+  };
   let part: CV[] = [];
   const flush = (): boolean => {
     const xs = part.filter((x) => x.t !== 'ws');
     part = [];
     if (xs.length === 0) return false;
-    if (xs.length === 1 && xs[0].t === 'string') {
-      const q = quote(xs[0].v);
-      if (q !== null) out.push(q);
-      return true;
-    }
+    if (xs.length === 1 && xs[0].t === 'string') { keep(xs[0].v); return true; }
     if (!xs.every((x) => x.t === 'ident')) return false;
     const words = xs.map((x) => (x as { v: string }).v);
     const first = words[0].toLowerCase();
-    if (words.length === 1 && GENERIC.has(first)) { out.push(first); return true; }
+    if (words.length === 1 && GENERIC.has(first)) { if (out.length < MAX_FAMILIES) out.push(first); return true; }
     if (NOT_FAMILY.has(first)) return false;
-    const q = quote(words.join(' '));
-    if (q !== null) out.push(q);
+    keep(words.join(' '));
     return true;
   };
   for (const v of items) {

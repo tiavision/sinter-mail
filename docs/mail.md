@@ -1209,8 +1209,10 @@ What `mail.parse` guarantees, whatever the email:
   `letter-spacing`); no stylesheet, so no rule of the email applies to the page; no classes; ids only as
   in-email link targets, prefixed.
 - **Bounded work.** Linear parsing, nesting bounded, a budget on selector matching (2 million steps) and
-  at most 10,000 style rules per email; a plain-text body makes at most 2,000 links, the rest stays text. A
-  hostile email of a megabyte parses in well under a second.
+  at most 10,000 style rules per email; a plain-text body makes at most 2,000 links, the rest stays text; a
+  `font-family` keeps 16 families of at most 128 characters each (a browser skips a font it has not got), and a
+  background its first 32 layers, so that one long value a rule gives to every element is not read, or kept, once
+  per element. A hostile email of a megabyte parses in well under a second.
 
 What `mail.mime` guarantees, whatever the message:
 

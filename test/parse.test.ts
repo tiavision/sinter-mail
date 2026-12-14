@@ -636,7 +636,7 @@ describe('background images', () => {
     expect(bgs(past).map((x) => x.src)).not.toContain('https://late.example/y');
     expect(past.images.origins).toEqual(['https://i.example']);
   });
-  test('a long value given to many elements is read once: the parse stays linear', () => {
+  test('a long value given to many elements is read once, or not kept: the parse stays linear', () => {
     const data = 'data:image/png;base64,' + 'A'.repeat(900_000);
     // as long, and different only at its end: V8 hashes a long string by its length, so a Map or a comparison reads all of it
     const other = 'data:image/png;base64,' + 'A'.repeat(899_999) + 'B';
@@ -655,6 +655,15 @@ describe('background images', () => {
       parse(`<style>${rule}</style>${divs}`, allow);
       // quadratic, this was seconds
       expect(performance.now() - t, rule.slice(0, 40)).toBeLessThan(1500);
+    }
+    // a long font-family the same way: one rule, a light and a dark one, a family attribute on every cell
+    const name = 'a'.repeat(900_000), other2 = 'a'.repeat(899_999) + 'b';
+    for (const rule of [`div{font-family:${name}}`, `div{font-family:${name}} ${dark(`div{font-family:${other2}}`)}`]) {
+      const t = performance.now();
+      const b = parse(`<style>${rule}</style>${divs}`);
+      expect(performance.now() - t, rule.slice(0, 40)).toBeLessThan(1500);
+      // and not in the tree, once per element
+      expect(JSON.stringify(b).length).toBeLessThan(2_000_000);
     }
     // more layers than are read draw nothing under them
     const deep = parse(`<div style="background-image:${'none,'.repeat(40)}url(https://i.example/deep)">x</div>`, allow);
