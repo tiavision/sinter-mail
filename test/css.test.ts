@@ -144,6 +144,11 @@ describe('values', () => {
     expect(ex('font-family', 'a,')).toBeNull();
     expect(ex('font-family', '"x\\a y"')).toBeNull();
     expect(ex('font-family', '"url(x)", serif')).toEqual({ 'font-family': 'serif' });
+    // bounded: sixteen families, names of at most 128 characters (no font has more; a browser skips one it has not)
+    const many = Array.from({ length: 40 }, (_, i) => `f${i}`).join(', ');
+    expect(ex('font-family', many)!['font-family']!.split(', ')).toHaveLength(16);
+    expect(ex('font-family', `${'a'.repeat(129)}, "${'b'.repeat(129)}", ${'c'.repeat(128)}, serif`)).toEqual({ 'font-family': `"${'c'.repeat(128)}", serif` });
+    expect(ex('font', `12px ${'a'.repeat(100_000)}, Arial`)!['font-family']).toBe('"Arial"');
   });
   test('keywords per property, CSS-wide keywords kept, revert not', () => {
     expect(ex('display', 'inline-block')).toEqual({ display: 'inline-block' });

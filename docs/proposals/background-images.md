@@ -429,5 +429,6 @@ GO, with should-fixes, all addressed:
 3. A background sized at most 1 × 1 pixel (`0 0`, `1px 1px`) on a box of any size is a beacon, left out as a pixel is.
 
 Not changed: an overlay whose image is blocked is not kept as the background colour (as before this feature); a
-`-9999px` position on a normal box still loads under `allow` (documented: proxy). Found, out of scope: a long
-`font-family` value given to many elements has the same quadratic cost, before this feature too.
+`-9999px` position on a normal box still loads under `allow` (documented: proxy). Found, and fixed with it: a long
+`font-family` value given to many elements had the same quadratic cost (before this feature too), and was written
+into the tree once per element; a list now keeps 16 families of at most 128 characters (values.ts, fontFamily).
