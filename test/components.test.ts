@@ -86,9 +86,9 @@ test('no whitespace between tags in any component\'s markup', () => {
   }
 });
 
-test('<mail-live> is <mail-tree> with its event declared: the same markup', () => {
+test('<mail-live> is <mail-tree> with its event and `fit` declared: the same markup', () => {
   const tree = markup(join(DIR, 'internal/mail-tree.html')), live = markup(join(DIR, 'internal/mail-live.html'));
-  expect(live).toBe(tree.replace('}">', '}" data-sn-emits="{ \'mail-link\': LinkInfo }">'));
+  expect(live).toBe(tree.replace(' }">', '; fit?: boolean }" data-sn-emits="{ \'mail-link\': LinkInfo }">'));
   // the three renderings and <mail-body> declare the same event
   for (const f of ['internal/mail-view.html', 'mail-body.html']) expect(markup(join(DIR, f)), f).toContain(`data-sn-emits="{ 'mail-link': LinkInfo }"`);
 });
