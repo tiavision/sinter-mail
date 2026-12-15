@@ -150,7 +150,8 @@ iframe take 106 ms ([the measurements](docs/mail.md#the-first-email-mail-warm)).
 
 Links and images can be restyled by filling the `link` and `image` slots of `<mail-body>`. `<mail-width>` says
 when the reader is narrow enough for the email's phone layout, so a newsletter is not a 600px page scrolled
-sideways on a phone.
+sideways on a phone, and `fit: true` draws what is still too wide smaller to fit, as phone mail apps do
+([fitting a wide email](docs/mail.md#fitting-a-wide-email-fit)).
 An app whose CSS resets the browser's defaults imports `@tiavision/sinter-mail/mail.css`, which gives emails back
 what they count on, and a light canvas in dark mode to an email written for a white page.
 

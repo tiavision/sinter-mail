@@ -159,7 +159,8 @@ images load then. So:
   now see the one `mail-box`; descendant selectors are unaffected.
   `mail.css`'s `mail-scroll` box around
   `<mail-body>` scrolls it sideways on a narrow screen (or parse for the reader's width, with
-  [`<mail-width>`](#the-readers-width-mail-width), and it shows its phone layout).
+  [`<mail-width>`](#the-readers-width-mail-width), and it shows its phone layout; or draw it smaller to fit,
+  with [`fit`](#fitting-a-wide-email-fit)).
 
 ### `mail.css`
 
@@ -1078,6 +1079,33 @@ before the second replaces it. Waiting costs under a frame: `<mail-width>` repor
   is hidden (`display: none`) it reports once the reader is shown.
 - The state's type is written with a JSDoc cast, as state is typed by its initial value.
 
+## Fitting a wide email: `fit`
+
+Many emails are wider than a phone even in their phone layout: a receipt whose phone rules make its columns and
+images fluid, but whose 615 px logo has no such rule, stays 645 px wide, and its now full-width product image is
+585 px of a 360 px screen. Phone mail apps show such an email whole, drawn smaller. `fit` does the same:
+
+```html
+<mail-width data-sn-on-media="media = $event.detail"></mail-width>
+<mail-body data-sn-with="{ body: media ? mail.parse(message.html, { media }) : null, fit: true }"></mail-body>
+```
+
+- An email wider than the space it is shown in is drawn smaller until it fits, by CSS `zoom` on its
+  `<div class="mail-box">`: it lays out smaller, its height too, and the root around it (your padding, the email's
+  background) stays as it is. An email that fits is never drawn larger: a wide reader shows it at its own size.
+- The space is the root's content box, or its parent's less the root's margins, borders and padding where that is
+  less (in [`.mail-scroll`](#mailcss), which makes the root as wide as the email). With `fit`, nothing scrolls
+  sideways, and `.mail-scroll` is only a fallback.
+- Measured when the body is rendered, before it is painted, and again in the frame after the root or the email
+  changes size (the reader resized, an image loaded): a new body, a new `media` or a rotated phone fits again.
+- With `<mail-width>`, the phone layout is drawn smaller only by what it still overflows (645 to 360 px: 0.56); a
+  desktop layout fitted to a phone instead (775 to 360 px: 0.46) leaves its text very small, so parse for the
+  reader's width, as above.
+- Its text is drawn smaller with the rest: a 13 px line at 0.56 is about 7 px, as in the phone apps. The reader
+  zooms the page to read it.
+- `<mail-body>`'s scripts do it: a body known at build time (no script), and a use that fills the `link` slot
+  (rendered by templates alone), show at the email's own size.
+
 ## How `<mail-body>` renders
 
 `<mail-body>` picks one of two ways to render each use, and the build ships only the one it picks:
@@ -1239,7 +1267,8 @@ What `mail.mime` guarantees, whatever the message:
 - Only the email's own styles and the browser's: no `:hover`, no animation, no web fonts. Background images as
   [above](#background-images): one per element, not tiled, not on tables, rows or the body.
 - `@media` is decided at parse time, for one width (`media`), not as the reader resizes: parse again with
-  the other `media` to switch, when [`<mail-width>`](#the-readers-width-mail-width) says so. Only the colour scheme follows the page: colours by `light-dark()`, what dark rules change besides colours by
+  the other `media` to switch, when [`<mail-width>`](#the-readers-width-mail-width) says so, and draw what is
+  still too wide smaller with [`fit`](#fitting-a-wide-email-fit). Only the colour scheme follows the page: colours by `light-dark()`, what dark rules change besides colours by
   `<mail-body>`'s script (its template rendering shows the light layout).
 - Quirks mode is not followed: class names match case-sensitively and unitless lengths are dropped.
 - The parser's size: about 40 kB gzip with the cascade. The HTML parser is about 17.5 kB of it, nearly half of

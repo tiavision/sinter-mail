@@ -10,8 +10,12 @@
 //
 // A link of the email the reader activates (a click, a middle click) is reported as a `mail-link` event, checked from
 // the tree's node the builder made it from (linkNode): a handler that cancels the event keeps the link from opening.
+//
+// With `fit`, an email wider than the space it is shown in is drawn smaller to fit it (../../fit.ts), measured again
+// after each build.
 import { activated } from '../../activate.js';
 import { build, linkNode } from '../../build.js';
+import { Fit } from '../../fit.js';
 import { linkInfo } from '../../tree.js';
 import type { Body } from '../../sinter.types.js';
 import { MailViewComponent } from './mail-view.html';
@@ -27,18 +31,25 @@ export class MailView extends MailViewComponent {
   #query: MediaQueryList | null = null;
   #change = () => this.#again();
   #click = (ev: MouseEvent) => this.#activate(ev);
+  #fit: Fit | null = null;
 
   connected() {
     this.root.addEventListener('click', this.#click);
     this.root.addEventListener('auxclick', this.#click);
+    this.#fit ??= new Fit(this.root);
     if (this.#of === undefined) this.#render();
     else this.#again();
+    this.#fit.set(!!this.props.fit);
   }
-  propsChanged() { this.#render(); }
+  propsChanged() {
+    this.#render();
+    this.#fit?.set(!!this.props.fit);
+  }
   disconnected() {
     this.root.removeEventListener('click', this.#click);
     this.root.removeEventListener('auxclick', this.#click);
     this.#watch(false);
+    this.#fit?.stop();
   }
 
   /** the email's link a click activates, reported; not opened when a handler cancels the event */
@@ -74,6 +85,7 @@ export class MailView extends MailViewComponent {
     this.#scheme = f?.dark ? asked ?? this.#shown() : null;
     this.#watch(this.#scheme !== null);
     if (f) box.replaceChildren(f);
+    this.#fit?.measure();
   }
 
   /** the colour scheme the root is shown in */
