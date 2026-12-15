@@ -1,7 +1,8 @@
 // <mail-body>'s `fit` in Chromium, under `script-src 'self'; style-src 'self'; require-trusted-types-for 'script'`: an
 // email wider than its space (a phone layout held at 645 px by a fixed-width logo) is zoomed to fit it, in both
-// scripted renderings, in mail.css's .mail-scroll and inside the app's padding; never above its own size, again when
-// the space or the body changes, and back to its own size when `fit` goes off. Without `fit` it keeps its size.
+// scripted renderings, in mail.css's .mail-scroll and inside the app's padding, fixed or scaled by --mail-zoom; never
+// above its own size, again when the space or the body changes, and back to its own size when `fit` goes off. Without
+// `fit` it keeps its size.
 import { createServer, type Server } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,6 +18,7 @@ const CSS = `@import '@tiavision/sinter-mail/mail.css';
 body { margin: 0 }
 .w { inline-size: 360px }
 .pad > .mail { padding: 8px 16px }
+.scaled > .mail { padding: calc(8px * var(--mail-zoom, 1)) calc(16px * var(--mail-zoom, 1)) }
 `;
 const a = app({
   'index.html': page(`<sn-resource name="message" src="/api/message" type="Body"></sn-resource>
@@ -25,6 +27,7 @@ const a = app({
 <div class="w mail-scroll" id="wb"><mail-body id="b" data-sn-with="{ body: message, fit, templates: true }"></mail-body></div>
 <div class="w mail-scroll" id="wc"><mail-body id="c" data-sn-with="{ body: message }"></mail-body></div>
 <div class="w mail-scroll pad" id="wd"><mail-body id="d" data-sn-with="{ body: message, fit }"></mail-body></div>
+<div class="w mail-scroll scaled" id="we"><mail-body id="e" data-sn-with="{ body: message, fit }"></mail-body></div>
 <button id="toggle" data-sn-on-click="fit = !fit">fit</button><button id="again" data-sn-on-click="refresh(message)">again</button>
 </main>`, `<meta http-equiv="Content-Security-Policy" content="${CSP}"><link rel="stylesheet" href="/src/app.css">`),
   'src/app.css': CSS,
@@ -65,16 +68,20 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser?.close(); server?.close(); a.remove(); });
 
-interface Shown { zoom: number; box: number; overflow: number; logo: number }
-/** per mail-body: the box's zoom, its width as drawn, how far its wrapper scrolls sideways, the logo's drawn width */
-const shown = (p: Page) => p.evaluate(() => Object.fromEntries(['a', 'b', 'c', 'd'].map((id) => {
+interface Shown { zoom: number; box: number; overflow: number; logo: number; var: string; pad: number }
+/**
+ * per mail-body: the box's zoom, its width as drawn, how far its wrapper scrolls sideways, the logo's drawn width, the
+ * root's --mail-zoom and its left padding
+ */
+const shown = (p: Page) => p.evaluate(() => Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((id) => {
   const root = document.getElementById(id)!, box = root.firstElementChild as HTMLElement, w = root.parentElement!;
   const logo = box.querySelector('img[alt="logo"]');
   return [id, {
     zoom: Number(getComputedStyle(box).zoom), box: box.getBoundingClientRect().width,
     overflow: w.scrollWidth - w.clientWidth, logo: logo ? logo.getBoundingClientRect().width : 0,
+    var: root.style.getPropertyValue('--mail-zoom'), pad: parseFloat(getComputedStyle(root).paddingLeft),
   }];
-}))) as Promise<Record<'a' | 'b' | 'c' | 'd', Shown>>;
+}))) as Promise<Record<'a' | 'b' | 'c' | 'd' | 'e', Shown>>;
 const width = (p: Page, w: number) => p.evaluate((px) => { for (const e of document.querySelectorAll<HTMLElement>('.w')) e.style.setProperty('inline-size', `${px}px`); }, w);
 
 test('`fit` zooms an email wider than its space to fit it, follows the space and the body, and keeps it at most its own size', async () => {
@@ -102,18 +109,32 @@ test('`fit` zooms an email wider than its space to fit it, follows the space and
   }
   expect(s.d.zoom).toBeCloseTo(328 / 646, 3);
   expect(s.d.overflow).toBe(0);
+  // the zoom as --mail-zoom on the root: a padding scaled by it is solved with the email, 360 / (646 + 2 × 16)
+  expect(s.a.var).toBe(String(s.a.zoom));
+  expect(s.e.zoom).toBeCloseTo(360 / 678, 3);
+  expect(s.e.var).toBe(String(s.e.zoom));
+  expect(s.e.pad).toBeCloseTo(16 * s.e.zoom, 1);
+  expect(s.e.box + 2 * s.e.pad).toBeLessThanOrEqual(360.5);
+  expect(s.e.box + 2 * s.e.pad).toBeGreaterThan(358);
+  expect(s.e.overflow).toBe(0);
+  expect(s.d.pad).toBe(16);
   // without `fit`: its own size, scrolled to sideways in .mail-scroll
-  expect(s.c).toMatchObject({ zoom: 1, box: 645, overflow: 645 - 360, logo: 615 });
+  expect(s.c).toMatchObject({ zoom: 1, box: 645, overflow: 645 - 360, logo: 615, var: '' });
 
   // a wider space: its own size, as wide as the space
   await width(p, 1000);
-  await expect.poll(async () => { const t = await shown(p); return [t.a.zoom, t.b.zoom, t.d.zoom, t.a.box, t.b.box]; }).toEqual([1, 1, 1, 1000, 1000]);
+  await expect.poll(async () => { const t = await shown(p); return [t.a.zoom, t.b.zoom, t.d.zoom, t.e.zoom, t.a.box, t.b.box]; }).toEqual([1, 1, 1, 1, 1000, 1000]);
+  // at its own size: no --mail-zoom, the full padding
+  s = await shown(p);
+  expect([s.a.var, s.e.var, s.e.pad]).toEqual(['', '', 16]);
   // narrow again
   await width(p, 500);
   await expect.poll(async () => (await shown(p)).a.zoom).toBeCloseTo(500 / 646, 3);
   s = await shown(p);
   expect(s.b.zoom).toBeCloseTo(500 / 646, 3);
   expect(s.b.overflow).toBe(0);
+  expect(s.e.zoom).toBeCloseTo(500 / 678, 3);
+  expect(s.e.overflow).toBe(0);
 
   // a body that fits: no zoom; the wide one again: zoomed
   message = JSON.stringify(NARROW);
@@ -126,7 +147,7 @@ test('`fit` zooms an email wider than its space to fit it, follows the space and
 
   // `fit` off: its own size again; on: zoomed again
   await p.click('#toggle');
-  await expect.poll(async () => { const t = await shown(p); return [t.a.zoom, t.b.zoom, t.d.zoom, t.a.box]; }).toEqual([1, 1, 1, 645]);
+  await expect.poll(async () => { const t = await shown(p); return [t.a.zoom, t.b.zoom, t.d.zoom, t.e.zoom, t.a.box, t.e.var, t.e.pad]; }).toEqual([1, 1, 1, 1, 645, '', 16]);
   await p.click('#toggle');
   await expect.poll(async () => (await shown(p)).a.zoom).toBeCloseTo(500 / 646, 3);
 

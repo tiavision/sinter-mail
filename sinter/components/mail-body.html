@@ -27,7 +27,7 @@
   `mail-light` on the root, for the app's dark mode: mail.css gives it a light canvas.
   `fit: true` draws an email wider than the space it is shown in smaller until it fits, as phone mail apps do
   (fit.ts: CSS `zoom` on the mail-box, measured again when the root or the email changes size), never larger than
-  its own size. Its scripts do it: a body known at build time, or a use that fills `link` (<mail-tree>), shows at its
-  own size.
+  its own size. The zoom is also the root's `--mail-zoom` (unset at its own size), for a padding that shrinks with
+  it. Its scripts do it: a body known at build time, or a use that fills `link` (<mail-tree>), shows at its own size.
 -->
 <template data-sn-props="{ body?: Body | null; templates?: boolean; fit?: boolean; link: Slot<{ node: Element }>; image: Slot<{ node: Element }> }" data-sn-emits="{ 'mail-link': LinkInfo }"><template data-sn-if="($build && (!!body || !body)) || $slots.link"><mail-tree data-sn-with="{ body }"></mail-tree></template><template data-sn-else><template data-sn-if="$slots.image || !!templates"><mail-live data-sn-with="{ body, fit: !!fit }"></mail-live></template><template data-sn-else><mail-view data-sn-with="{ body, fit: !!fit }"></mail-view></template></template></template>

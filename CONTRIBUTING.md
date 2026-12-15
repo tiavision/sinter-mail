@@ -163,7 +163,7 @@ npm test                  # vitest: 868 tests, Chromium included
 | `test/mime-app.test.ts` | `fixtures/mime.html` built as an app builds it: the message folded at build time; with the package lazy, the reader a chunk of its own and `mail.bytes` without it |
 | `test/view.browser.test.ts` | `<mail-body>`'s script rendering against its templates in Chromium (the same DOM for the corpus and a hostile tree), and its colour schemes: dark styles applied where the root is shown dark, built again when the system's scheme changes |
 | `test/links.browser.test.ts` | the `mail-link` event in both renderings in Chromium: clicks, modified clicks, Enter and middle clicks reported from the tree, cancelled links not opened, none for in-email links, image fills' links and link fills; titles |
-| `test/fit.browser.test.ts` | `fit` in Chromium under the strict policy: a phone layout held wide zoomed to its space in both scripted renderings, in `.mail-scroll` and inside padding; again when the space or the body changes, off again, never above its own size |
+| `test/fit.browser.test.ts` | `fit` in Chromium under the strict policy: a phone layout held wide zoomed to its space in both scripted renderings, in `.mail-scroll` and inside padding, fixed or scaled by `--mail-zoom`; again when the space or the body changes, off again, never above its own size |
 | `test/browser.test.ts` | Chromium under `script-src 'self'; style-src 'self'; require-trusted-types-for 'script'`: no violation, the styles applied; the CSP a folded email needs; render time and size |
 
 ### The MIME corpus

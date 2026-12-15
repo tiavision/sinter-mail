@@ -1096,6 +1096,17 @@ images fluid, but whose 615 px logo has no such rule, stays 645 px wide, and its
 - The space is the root's content box, or its parent's less the root's margins, borders and padding where that is
   less (in [`.mail-scroll`](#mailcss), which makes the root as wide as the email). With `fit`, nothing scrolls
   sideways, and `.mail-scroll` is only a fallback.
+- The zoom is also the root's `--mail-zoom` (unset at the email's own size). Your padding around the email can
+  shrink with it, so a fitted email is not framed by a gutter made for one at its own size (16 px a side is a tenth
+  of a 360 px phone):
+
+  ```css
+  .reader > .mail { padding: calc(8px * var(--mail-zoom, 1)) calc(16px * var(--mail-zoom, 1)); }
+  ```
+
+  The zoom and such a padding are solved together (the padding is read at `--mail-zoom` 1 and 0 and taken as
+  linear between), so they settle at once: 360 px with 16 px a side and a 645 px email is a zoom of 0.53, the
+  padding 8.5 px.
 - Measured when the body is rendered, before it is painted, and again in the frame after the root or the email
   changes size (the reader resized, an image loaded): a new body, a new `media` or a rotated phone fits again.
 - With `<mail-width>`, the phone layout is drawn smaller only by what it still overflows (645 to 360 px: 0.56); a

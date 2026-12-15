@@ -9,10 +9,12 @@
 // measured without the zoom (under a zoom the box's `min-inline-size: 100%` scales too, so a box zoomed for a narrow
 // reader would stay that small in a wider one).
 //
-// Measured when the renderer has put a body in (sync, before the paint), and again a frame after the root or the box
-// changes size (the reader resized, an image loaded): in a frame, not in the ResizeObserver's callback, since a new
-// zoom changes the root's height, which the observer would report in the same frame as a loop error.
-
+// The zoom is also the root's `--mail-zoom` (unset at the email's own size), for an app whose padding around the email
+// should shrink with it: `padding: calc(1rem * var(--mail-zoom, 1))`, so a fitted email is not framed by a gutter
+// made for one at its own size. Such a padding depends on the zoom it decides, so the zoom is solved for both at
+// once: the root's padding is read at --mail-zoom 1 and 0, taken as linear in it between (a fixed padding is the same
+// at both), and the zoom is the one where the email at that zoom and the padding at that zoom fill the space.
+//
 export class Fit {
   readonly #root: HTMLElement;
   #observer: ResizeObserver | null = null;
@@ -52,15 +54,22 @@ export class Fit {
     if (!this.#observer) return;
     const box = this.#box();
     if (!box) return;
-    // the email's own width: without a zoom
+    // the email's own width, beside the padding for its own size: without a zoom
     this.#set(1);
-    const space = this.#space();
+    const [room, pad1] = this.#room();
     // not laid out (a hidden reader): measured again once it is (the observer reports the new size)
-    if (!(space > 0)) return;
+    if (!(room - pad1 > 0)) return;
     // a pixel to spare: offsetWidth and clientWidth are whole pixels, and an email a fraction wider than the space
     // would scroll by that fraction
     const need = box.offsetWidth + 1;
-    if (need - 1 > space) this.#set(Math.floor((space / need) * 1e4) / 1e4);
+    if (need - 1 <= room - pad1) return;
+    // the padding at --mail-zoom 0: with pad1, the padding at any zoom z is pad0 + (pad1 - pad0) z, and the email
+    // fits where need z = room - pad0 - (pad1 - pad0) z
+    this.#root.style.setProperty('--mail-zoom', '0');
+    const pad0 = this.#pad(getComputedStyle(this.#root));
+    const z = Math.floor(((room - pad0) / (need + pad1 - pad0)) * 1e4) / 1e4;
+    this.#root.style.removeProperty('--mail-zoom');
+    if (z > 0) this.#set(z);
   }
 
   #later(): void {
@@ -81,24 +90,36 @@ export class Fit {
     this.#zoom = zoom;
     const s = this.#box()?.style;
     if (!s) return;
-    if (zoom === 1) s.removeProperty('zoom');
-    else s.setProperty('zoom', String(zoom));
+    if (zoom === 1) {
+      s.removeProperty('zoom');
+      this.#root.style.removeProperty('--mail-zoom');
+    } else {
+      s.setProperty('zoom', String(zoom));
+      this.#root.style.setProperty('--mail-zoom', String(zoom));
+    }
   }
 
-  /** the width the email may take: the root's content box, or its parent's less the root's own edges where less */
-  #space(): number {
+  #pad(cs: CSSStyleDeclaration): number {
+    return px(cs.paddingLeft) + px(cs.paddingRight);
+  }
+
+  /**
+   * The width the root's padding and the email may take, and the root's padding in it (at the email's own size):
+   * the root's padding box, or its parent's content box less the root's margins and borders where less
+   */
+  #room(): [number, number] {
     const root = this.#root, cs = getComputedStyle(root);
-    const px = (v: string) => parseFloat(v) || 0;
-    const pad = px(cs.paddingLeft) + px(cs.paddingRight);
-    let space = root.clientWidth - pad;
+    let room = root.clientWidth;
     const parent = root.parentElement;
     if (parent) {
       const ps = getComputedStyle(parent);
       const inner = parent.clientWidth - px(ps.paddingLeft) - px(ps.paddingRight);
-      const edges = px(cs.marginLeft) + px(cs.marginRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth) + pad;
+      const edges = px(cs.marginLeft) + px(cs.marginRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth);
       // (a parent with no box of its own, display: contents, has no width to go by)
-      if (inner > 0) space = Math.min(space, inner - edges);
+      if (inner > 0) room = Math.min(room, inner - edges);
     }
-    return space;
+    return [room, this.#pad(cs)];
   }
 }
+
+const px = (v: string) => parseFloat(v) || 0;
