@@ -6,17 +6,19 @@
 // style attribute; no value that could load a URL), text as text nodes. No markup is parsed. A background image is a
 // decorative <img> under a host's content (drawBackground), its `src` through attrAllowed, its styles a fixed list.
 import { attrAllowed, styleAllowed } from '@tiaforge-ui/sinter';
+import type { Scheme } from './scheme.js';
 import { attrsOf, BACKGROUND_DISPLAYS, TAGS } from './tags.js';
 import type { Background, Body, Element as El, Node as TreeNode, Style, Tag } from './sinter.types.js';
 
 const has = Object.prototype.hasOwnProperty;
 
-type Scheme = 'light' | 'dark';
 /**
  * In the current build: its scheme, or what tells it (asked once, at the first element with a dark style, so a body
  * without one asks nothing), and whether an element it met has a dark style.
  */
 let scheme: Scheme | (() => Scheme) = 'light', metDark = false;
+/** in the current build: told of each attribute the check left out */
+let refused: (() => void) | undefined;
 /** each element's style and dark style laid over it, by both objects (the tree shares them) */
 const merged = new WeakMap<object, WeakMap<object, Style>>();
 /** the style `n` is shown with in the current build's scheme: its `dark` laid over its style in a dark build */
@@ -97,15 +99,19 @@ function fresh(style: Style, tag: Tag): HTMLElement {
   return e;
 }
 
-/** each link built, by its element: the tree's node it was built from, which <mail-view> checks when it is clicked */
-const nodeOf = new WeakMap<object, El>();
+/**
+ * On each link built: the tree's node it was built from, which <mail-view> checks when it is clicked. A property under
+ * a registered symbol, not a WeakMap of this module: the early file has a copy of this module of its own, and
+ * <mail-view>'s script reads the links that copy built (mail-view.early.ts).
+ */
+const NODE = Symbol.for('@tiavision/sinter-mail node');
 /** the tree's node a link element of a build was built from, if it is one */
-export const linkNode = (e: object): El | undefined => nodeOf.get(e);
+export const linkNode = (e: object): El | undefined => (e as { [NODE]?: El })[NODE];
 
 /** the element of `n` as `tag` (a key of TAGS): its attributes, its style, its parts */
 function open(n: El, tag: Tag): HTMLElement {
   const e = styled(n, tag);
-  if (tag === 'a') nodeOf.set(e, n);
+  if (tag === 'a') (e as { [NODE]?: El })[NODE] = n;
   // the attributes it has that the tag may have (an element has two or three of its tag's dozen)
   const a = n.attrs as Record<string, unknown>, allowed = ATTRS[tag];
   for (const k in a) {
@@ -115,6 +121,7 @@ function open(n: El, tag: Tag): HTMLElement {
     v = v === true ? '' : k === 'id' ? 'mail-' + v : '' + v;
     // as data-sn-attr writes it: a URL attribute only with an allowed scheme (the app's `urlSchemes` included)
     if (attrAllowed(e, k, v as string)) e.setAttribute(k, v as string);
+    else refused?.();
   }
   if (tag === 'blockquote' || tag === 'div') { if (n.part === 'quote') e.className = 'mail-quote'; else if (n.part === 'signature') e.className = 'mail-signature'; }
   return e;
@@ -206,6 +213,7 @@ function drawBackground(n: El, tag: Tag, e: HTMLElement): void {
   for (const k of LAYER_KEYS) { const v = layer[k]; if (typeof v === 'string') put(img.style, k, v); }
   // a `src` sinter refuses is left out, as the templates leave it: the layer is there, empty (a parsed tree has none)
   if (attrAllowed(img, 'src', b.src)) img.setAttribute('src', b.src);
+  else refused?.();
   wrapper.appendChild(img);
   if (typeof b.overlay === 'string' && b.overlay !== '') {
     const o = doc.createElement('span');
@@ -222,16 +230,17 @@ function drawBackground(n: El, tag: Tag, e: HTMLElement): void {
  * The children of `b` as a fragment, of `into` (the page's document by default), for `shownIn`, the scheme or a function
  * that tells it (called at the first element with a dark style, if any): in `'dark'`, each element's `dark` style laid
  * over its style (what is hidden there is not built). `dark`: whether any element met has a dark style, so the fragment
- * would differ in the other scheme.
+ * would differ in the other scheme. `onRefused` is called for each URL attribute left out because its scheme is not allowed.
  */
-export function build(b: Body, into: Document = document, shownIn: Scheme | (() => Scheme) = 'light'): DocumentFragment & { dark?: boolean } {
+export function build(b: Body, into: Document = document, shownIn: Scheme | (() => Scheme) = 'light', onRefused?: () => void): DocumentFragment & { dark?: boolean } {
   doc = into;
   protos = protosOf.get(into) ?? new WeakMap();
   protosOf.set(into, protos);
   scheme = shownIn;
   metDark = false;
+  refused = onRefused;
   const f: DocumentFragment & { dark?: boolean } = into.createDocumentFragment();
-  try { flow(b, f); } finally { byText = new Map(); scheme = 'light'; }
+  try { flow(b, f); } finally { byText = new Map(); scheme = 'light'; refused = undefined; }
   if (metDark) f.dark = true;
   return f;
 }

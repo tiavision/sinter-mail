@@ -39,7 +39,8 @@ export * as mail from '@tiavision/sinter-mail';
 export type { Body, Element, LinkInfo } from '@tiavision/sinter-mail';
 ```
 
-sinter-mail needs sinter 0.22.0 or later.
+sinter-mail needs sinter 0.27.1 or later. (In an older one, a `<mail-body>` inside a `<dialog>` showed the email of the
+dialog's last opening.)
 
 ## Three places, one function
 
@@ -51,6 +52,7 @@ sinter-mail needs sinter 0.22.0 or later.
 | HTML from an API, in a `data-sn-let` | in the browser, once per source and options | the parser, about 40 kB gzip, and the components, about 16 kB |
 | The same, with the package lazy | in the browser, once the parser has loaded | the parser in a chunk of its own |
 | A tree from your API (`mail.parse` run on the server, in Node) | on the server | no parser: the components only |
+| HTML from an API, lazy, with `compute` and sinter's server layer | on the server, into the page | no parser while the page has the tree, and the email [in the first paint](#in-the-first-paint) |
 
 To make the parser lazy, list the package in `lazy`; a let that calls `mail.parse` is `undefined` until the
 parser has arrived, and `<mail-body>` with no body renders an empty `<div class="mail">`:
@@ -66,6 +68,36 @@ its own, and is lazy as `mail.parse` is ([Lazy](#lazy)).
 A server that sends the tree (`/api/messages/42/body` answering `mail.parse(html, options)` as JSON) is the
 cheapest for the browser: on a 2,000-element newsletter, the page's JavaScript is the components' and
 sinter's, and the email is painted about 50 ms sooner than when the browser parses it (Chromium).
+
+### In the first paint
+
+With [sinter's server layer](https://github.com/tiaforge/sinter/blob/main/docs/server.md), the server can write the
+message into the page and run `mail.parse` on it ([compute](https://github.com/tiaforge/sinter/blob/main/docs/compute.md)):
+
+```js
+sinter({ libraries: ['@tiavision/sinter-mail'], embed: true, lazy: ['@tiavision/sinter-mail'], compute: ['mail.parse'] })
+```
+
+```html
+<sn-resource name="msg" src="/api/messages/{$url.id}"></sn-resource>
+<mail-body data-sn-with="{ body: mail.parse(msg.html) }"></mail-body>
+```
+
+`<mail-body>` then draws the email before the page's script runs, in the colour scheme and, with `fit`, at the size it
+keeps; the script takes those elements over, and the browser neither requests the message nor downloads the parser.
+The same holds for any body known that early, such as a tree your API sends with `embed: true` alone.
+
+Without a server layer, sinter's [draw](https://github.com/tiaforge/sinter/blob/main/docs/first-paint.md#the-draw) shows the
+email as soon as the API has answered, without waiting for the page's script. The renderer is about 4 kB gzip in the draw's
+file, which a page with the package in `lazy` and no `compute` does not have.
+
+- The call's arguments must be made of the page's data and constants: `mail.parse(msg.html, { images: 'proxy', proxy:
+  '/img?url={url}' })` qualifies; one with `media` from `<mail-width>`, or a choice kept in state, is parsed in the browser,
+  as without `compute`.
+- It is for emails `<mail-body>` renders by its [script builder](#how-mail-body-renders), not for a use that fills `image`
+  or passes `templates: true`.
+- The server runs `mail.parse` on mail anyone can send: the layer's size limit (`computeMaxBytes`, 128 kB by default)
+  bounds the work, and a larger email is parsed in the browser.
 
 ## `mail.parse(html, options)`
 
@@ -1191,8 +1223,9 @@ isolated frame is parsed, laid out and painted in another process. The page with
 JavaScript (55 kB with `<mail-warm>`), the one with DOMPurify 26 kB. How it was measured, and what else was
 tried: [docs/proposals/html-from-api.md](proposals/html-from-api.md) (`bench/html.mjs`).
 
-A tree parsed on the server is still the cheapest for the browser: the page ships no parser (about 20 kB gzip
-of JavaScript in total, 4.4 kB of it the link check and the [`mail-link` event](#the-mail-link-event)) and only
+A tree parsed on the server is still the cheapest for the browser: the page ships no parser (about 26 kB gzip
+of JavaScript in total, 4.4 kB of it the link check and the [`mail-link` event](#the-mail-link-event), and 4 kB what
+draws the email [before the page's script](#in-the-first-paint)) and only
 builds the elements. The page measurements above were made before the link check.
 
 ## Long messages
@@ -1287,7 +1320,9 @@ What `mail.mime` guarantees, whatever the message:
   none of it.
 - A very large email may exceed sinter's budget of components expanded at build time (10,000): it then
   renders in the browser (SN536).
-- Tested in Chromium; Firefox and Safari are not yet part of the tests.
+- Tested in Chromium, Firefox and WebKit (Safari's engine, as Playwright builds it; not Safari itself). Legacy attributes
+  are read as Chromium reads them, so a few look slightly different from the engine's own reading: `bordercolor`'s border
+  style, a coloured `<hr>` and `bgcolor` on a `<col>` in Firefox.
 - `mail.mime` reads OpenPGP only: S/MIME (`application/pkcs7-mime`) is an attachment, not a step, until it gets step
   kinds of its own.
 - `message/partial` is not reassembled, `message/external-body` fetches nothing, and TNEF (`winmail.dat`) and

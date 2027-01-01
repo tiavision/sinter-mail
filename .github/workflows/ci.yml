@@ -12,19 +12,27 @@ on:
         default: ''
 
 jobs:
+  # everything in Chromium; the browser tests again in Firefox and WebKit
   test:
+    name: test (${{ matrix.browser }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
     # Playwright's image, as sinter's CI: the browsers of this Playwright version, no apt-get. Keep the tag at
     # the version in package-lock.json
     container:
-      image: mcr.microsoft.com/playwright:v1.63.0-noble
+      image: mcr.microsoft.com/playwright:v1.66.1-noble
       options: --ipc=host
     env:
       HOME: /root
+      # the browser the browser tests run in (test/launch.ts)
+      BROWSER: ${{ matrix.browser }}
       # in the image, localhost is ::1 first: a dev server would listen there while fetch() connects to 127.0.0.1
       NODE_OPTIONS: --dns-result-order=ipv4first
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           path: sinter-mail
@@ -37,11 +45,11 @@ jobs:
             echo "sibling=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.sinter.outputs.sibling
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: tiaforge/sinter
           path: sinter
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -52,14 +60,21 @@ jobs:
       - working-directory: sinter-mail
         run: npm ci
       # the generated files are what tags.ts and the entity tables make
-      - working-directory: sinter-mail
+      - if: matrix.browser == 'chromium'
+        working-directory: sinter-mail
         run: npm run build:components -- --check && npm run build:entities -- --check
-      - working-directory: sinter-mail
+      - if: matrix.browser == 'chromium'
+        working-directory: sinter-mail
         run: npx sinter check
-      - working-directory: sinter-mail
+      - if: matrix.browser == 'chromium'
+        working-directory: sinter-mail
         run: npm run typecheck
       # the image has the browsers; this does nothing unless package-lock.json moved past its version
       - working-directory: sinter-mail
-        run: npx playwright install chromium
-      - working-directory: sinter-mail
+        run: npx playwright install ${{ matrix.browser }}
+      - if: matrix.browser == 'chromium'
+        working-directory: sinter-mail
         run: npm test
+      - if: matrix.browser != 'chromium'
+        working-directory: sinter-mail
+        run: npm run test:browser

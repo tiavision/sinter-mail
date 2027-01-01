@@ -44,10 +44,11 @@
     "build:components": "node --experimental-strip-types scripts/build-components.mjs",
     "check": "sinter check",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:browser": "vitest run browser"
   },
   "peerDependencies": {
-    "@tiaforge-ui/sinter": ">=0.22.0 <1"
+    "@tiaforge-ui/sinter": ">=0.27.1 <1"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"
@@ -56,18 +57,18 @@
     "access": "public"
   },
   "devDependencies": {
-    "@tiaforge-ui/sinter": "0.24.0",
+    "@tiaforge-ui/sinter": "0.27.1",
     "@types/jsdom": "30.0.0",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.12",
     "character-entities": "2.0.2",
     "character-entities-legacy": "3.0.0",
-    "dompurify": "3.4.17",
-    "jsdom": "31.0.1",
-    "openpgp": "6.3.3",
+    "dompurify": "3.5.3",
+    "jsdom": "31.3.0",
+    "openpgp": "6.4.0",
     "parse5": "8.1.1",
-    "playwright": "1.63.0",
-    "typescript": "7.0.2",
-    "vite": "8.3.5",
-    "vitest": "5.1.0"
+    "playwright": "1.66.1",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
   }
 }

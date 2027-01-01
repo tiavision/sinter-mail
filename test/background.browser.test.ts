@@ -1,4 +1,4 @@
-// Background images (docs/proposals/background-images.md), in Chromium, under the strict policy: each drawn by both of
+// Background images (docs/proposals/background-images.md), in a browser, under the strict policy: each drawn by both of
 // <mail-body>'s renderings (the templates and <mail-view>'s script) lands where the browser paints the same CSS
 // background, compared by pixels; a tree from JSON cannot place one outside its host; the email's text and links stay
 // over it; the dark scheme's is drawn by the script where the root is shown dark.
@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { deflateSync, crc32 } from 'node:zlib';
 import { build } from 'vite';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { chromium, type Browser, type Page } from 'playwright';
+import { type Browser, type Page } from 'playwright';
+import { ENGINE, launch } from './launch.js';
 import sinter from '@tiaforge-ui/sinter/vite';
 import { parse } from '../sinter/parse.js';
 import { app, el, page } from './app.js';
@@ -82,7 +83,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
-  browser = await chromium.launch();
+  browser = await launch();
 });
 afterAll(async () => { await browser?.close(); server?.close(); a.remove(); });
 
@@ -100,6 +101,19 @@ async function open(options: Parameters<Browser['newPage']>[0] = {}, setup?: (p:
   await p.goto(url);
   return { p, problems: async () => [...errors, ...(await p.evaluate(() => (window as never as { __v: string[] }).__v))] };
 }
+
+/**
+ * the background layers drawn in `#id`, as text: tags, attributes by name (Firefox serializes them in the order they
+ * were set, which the two renderings do not share) and children
+ */
+const markup = (p: Page, id: string) => p.evaluate((i) => {
+  const write = (e: globalThis.Element): string =>
+    `<${e.localName}${[...e.attributes].map((a) => ` ${a.name}="${a.value}"`).sort().join('')}>${[...e.children].map(write).join('')}</${e.localName}>`;
+  return [...document.querySelectorAll(`#${i} span[aria-hidden]`)].map(write).join('');
+}, id);
+
+/** problems() after screenshots: Playwright adds a <style> to take one in WebKit, which the page's policy reports */
+const afterShots = (found: string[]) => (ENGINE === 'webkit' ? found.filter((x) => !/^Refused to apply a stylesheet because its hash|^style-src-elem $/.test(x)) : found);
 
 /** screenshots of the frames in `selector`, as PNG data */
 async function frames(p: Page, selector: string): Promise<Buffer[]> {
@@ -154,6 +168,7 @@ test('each background lands where the browser paints the same CSS, in both rende
   message = JSON.stringify(parse(EMAIL, { images: 'allow' }));
   const { p, problems } = await open();
   await expect.poll(() => p.evaluate(() => [...document.querySelectorAll('#a img, #b img')].filter((i) => (i as HTMLImageElement).complete && (i as HTMLImageElement).naturalWidth > 0).length)).toBe(CASES.length * 2);
+  expect(await problems()).toEqual([]);
   for (const id of ['a', 'b']) {
     const got = await frames(p, `#${id} > .mail-box > div`);
     expect(got.length, id).toBe(CASES.length);
@@ -166,8 +181,7 @@ test('each background lands where the browser paints the same CSS, in both rende
     }
   }
   // the same markup from both
-  const markup = (id: string) => p.evaluate((i) => [...document.querySelectorAll(`#${i} span[aria-hidden]`)].map((s) => s.outerHTML).join('').replace(/<!--.*?-->/g, ''), id);
-  expect(await markup('a')).toBe(await markup('b'));
+  expect(await markup(p, 'a')).toBe(await markup(p, 'b'));
   // the layer is not what a click or a selection reaches
   expect(await p.evaluate(() => {
     const td = document.querySelector('#b td')!;
@@ -176,7 +190,7 @@ test('each background lands where the browser paints the same CSS, in both rende
     return [document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.localName, document.elementFromPoint(r.right - 5, r.bottom - 5)?.localName];
   })).toEqual(['td', 'td']);
   expect(await p.evaluate(() => getComputedStyle(document.querySelector('#b span[aria-hidden]')!).userSelect)).toBe('none');
-  expect(await problems()).toEqual([]);
+  expect(afterShots(await problems())).toEqual([]);
   await ref.close();
   await p.close();
 });
@@ -228,6 +242,7 @@ test('a tree from JSON cannot place a background outside its host, nor make one 
   const { p, problems } = await open();
   await expect.poll(() => p.evaluate(() => document.querySelector('#b .mail-box')?.textContent ?? '')).toContain('huge');
   await expect.poll(() => p.evaluate(() => document.querySelector('#a .mail-box')?.textContent ?? '')).toContain('huge');
+  expect(await problems()).toEqual([]);
   for (const id of ['a', 'b']) {
     const r = await p.evaluate((i) => {
       // an image whose src sinter refused loads and paints nothing: the others
@@ -256,9 +271,8 @@ test('a tree from JSON cannot place a background outside its host, nor make one 
     expect(await colours(p, shot, pad), id).toEqual({ inside: true, outside: ['15,15,15'] });
   }
   // and the same markup from both
-  const markup = (id: string) => p.evaluate((i) => [...document.querySelectorAll(`#${i} span[aria-hidden]`)].map((s) => s.outerHTML).join('').replace(/<!--.*?-->/g, ''), id);
-  expect(await markup('a')).toBe(await markup('b'));
-  expect(await problems()).toEqual([]);
+  expect(await markup(p, 'a')).toBe(await markup(p, 'b'));
+  expect(afterShots(await problems())).toEqual([]);
   await p.close();
 });
 

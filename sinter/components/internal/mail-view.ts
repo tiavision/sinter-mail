@@ -11,17 +11,20 @@
 // A link of the email the reader activates (a click, a middle click) is reported as a `mail-link` event, checked from
 // the tree's node the builder made it from (linkNode): a handler that cancels the event keeps the link from opening.
 //
+// Where the email's tree is in the page, the early script has built it already (mail-view.early.ts, the same elements from
+// the same tree): the first connect keeps those.
+//
 // With `fit`, an email wider than the space it is shown in is drawn smaller to fit it (../../fit.ts), measured again
 // after each build.
 import { activated } from '../../activate.js';
 import { build, linkNode } from '../../build.js';
 import { Fit } from '../../fit.js';
+import { BUILT, shownScheme, type Scheme } from '../../scheme.js';
 import { linkInfo } from '../../tree.js';
 import type { Body } from '../../sinter.types.js';
 import { MailViewComponent } from './mail-view.html';
 
 const DARK = '(prefers-color-scheme: dark)';
-type Scheme = 'light' | 'dark';
 
 export class MailView extends MailViewComponent {
   #of: Body | null | undefined = undefined;
@@ -37,7 +40,7 @@ export class MailView extends MailViewComponent {
     this.root.addEventListener('click', this.#click);
     this.root.addEventListener('auxclick', this.#click);
     this.#fit ??= new Fit(this.root);
-    if (this.#of === undefined) this.#render();
+    if (this.#of === undefined) this.#start();
     else this.#again();
     this.#fit.set(!!this.props.fit);
   }
@@ -60,6 +63,18 @@ export class MailView extends MailViewComponent {
     if (n && !this.emit('mail-link', linkInfo(n))) ev.preventDefault();
   }
 
+  /** the first body: the early renderer's, kept (built again only if the root is shown in another scheme), or built now */
+  #start() {
+    const box = this.root.firstElementChild as { [BUILT]?: Scheme | null } | null;
+    const scheme = box?.[BUILT] ?? null;
+    // the root is this script's from here on: the early renderer's frame, if still to come, leaves it alone
+    if (box) delete box[BUILT];
+    if (!this.early) return this.#render();
+    this.#of = this.props.body ?? null;
+    this.#scheme = scheme;
+    this.#again();
+  }
+
   #render() {
     const b = this.props.body ?? null;
     if (b === this.#of) return;
@@ -70,7 +85,7 @@ export class MailView extends MailViewComponent {
   /** the body built again if the scheme it was built for is no longer the root's */
   #again() {
     if (this.#scheme === null) return;
-    if (this.#shown() !== this.#scheme) this.#build(this.#of ?? null);
+    if (shownScheme(this.root) !== this.#scheme) this.#build(this.#of ?? null);
     else this.#watch(true);
   }
 
@@ -81,24 +96,11 @@ export class MailView extends MailViewComponent {
     this.#scheme = null;
     this.#watch(false);
     let asked: Scheme | null = null;
-    const f = b ? build(b, document, () => (asked = this.#shown())) : null;
-    this.#scheme = f?.dark ? asked ?? this.#shown() : null;
+    const f = b ? build(b, document, () => (asked = shownScheme(this.root))) : null;
+    this.#scheme = f?.dark ? asked ?? shownScheme(this.root) : null;
     this.#watch(this.#scheme !== null);
     if (f) box.replaceChildren(f);
     this.#fit?.measure();
-  }
-
-  /** the colour scheme the root is shown in */
-  #shown(): Scheme {
-    const probe = document.createElement('span');
-    probe.style.setProperty('color', 'light-dark(rgb(0, 0, 0), rgb(255, 255, 255))');
-    // (forced colours would replace the colour with the system's)
-    probe.style.setProperty('forced-color-adjust', 'none');
-    probe.hidden = true;
-    this.root.appendChild(probe);
-    const dark = getComputedStyle(probe).color === 'rgb(255, 255, 255)';
-    probe.remove();
-    return dark ? 'dark' : 'light';
   }
 
   #watch(on: boolean) {

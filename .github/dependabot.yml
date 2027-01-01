@@ -1,0 +1,27 @@
+# Weekly pull requests for the dev dependencies and the actions. The package itself has no dependencies but its peer,
+# sinter, which comes in a pull request of its own.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    # a release is a few days old before it is proposed (not sinter's; security updates do not wait)
+    cooldown:
+      default-days: 3
+      exclude: ['@tiaforge-ui/*']
+    ignore:
+      # its version is also the tag of CI's image, which Dependabot does not change: both by hand (CONTRIBUTING.md)
+      - dependency-name: playwright
+    groups:
+      dev-dependencies:
+        patterns: ['*']
+        exclude-patterns: ['@tiaforge-ui/*']
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']

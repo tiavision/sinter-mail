@@ -4,10 +4,9 @@ Notes for working on `@tiavision/sinter-mail`. For using it, see the [README](RE
 
 ## Requirements
 
-The package needs sinter 0.22.0 or later: `<mail-body>` renders through `$build` and `$slots` and checks with
-`attrAllowed` and `styleAllowed`, which came in 0.22.0; its components use 0.21's attribute names
-(`data-sn-props`, `data-sn-with`). The changes made for this library came in 0.20.0 (tiaforge/sinter#76, #77 and #78);
-`sinter check` says so (SN537) when an app has an older one.
+The package needs sinter 0.27.1 or later: before it, a component's script did not run as its `<dialog>` opened, so a
+`<mail-body>` in one showed the email of the opening before (`test/dialog.browser.test.ts`). `<mail-view>`'s early renderer
+needs 0.25 to run in a branch. `sinter check` says so (SN537) when an app has an older one.
 
 ## Releasing
 
@@ -41,7 +40,7 @@ sinter/
   mail.css                optional, exported: the browser defaults emails count on, .mail-light, .mail-scroll
     internal/             generated from tags.ts: one component per tag, the dispatch, the table; by hand:
                           <mail-tree> (templates), <mail-live> (the same with a script that reports links) and
-                          <mail-view> (the script builder)
+                          <mail-view> (the script builder; mail-view.early.ts draws an email already in the page)
   sinter.types.ts         the tree's types: what apps and the components name
   tags.ts                 the tag table: tags, their attributes, the properties each binds, what is dropped
   parse.ts                mail.parse: options, the tree from the raw document and the resolved styles
@@ -54,6 +53,7 @@ sinter/
   link.ts                 mail.checkLink: a link's host, what its text claims, the flags; imports mime/punycode.ts only
   build.ts                the script builder: a tree as elements, for <mail-view>
   fit.ts                  <mail-body>'s `fit`: a wide email zoomed to its space, for <mail-view>'s and <mail-live>'s scripts
+  scheme.ts               the colour scheme an email is shown in, for <mail-view>'s script and its early renderer
   activate.ts             the link a click activates, and the links the templates render: for the `mail-link` event
   warm.ts                 <mail-warm>'s sample emails
   mime.ts                 mail.mime, mail.mime.clear, mail.forget and mail.cut: options, validation, the last message; imports the reader by
@@ -137,14 +137,19 @@ docs/                     the guide and the proposals
 npm ci
 npx sinter check          # the fixture pages: compiled, type-checked, the library's rules
 npm run typecheck
-npm test                  # vitest: 868 tests, Chromium included
+npm test                  # vitest: 874 tests, Chromium included
+BROWSER=firefox npm run test:browser   # the browser tests in another engine: firefox or webkit
 ```
+
+The browsers are Playwright's (`npx playwright install`). CI runs everything in Chromium and the browser tests in Firefox
+and WebKit too, in Playwright's image, whose tag in `.github/workflows/ci.yml` is the `playwright` version of
+package-lock.json: change both together. Dependabot proposes the other updates weekly.
 
 | Test | What it covers |
 | --- | --- |
 | `test/parser.test.ts` | the parser against parse5: targeted cases, seeded random documents, the depth bound, hostile timings, the entity table up to date, purity |
 | `test/css.test.ts` | tokenizer, values and shorthands, selectors and specificity, media, the cascade's order, legacy hints, hostile stylesheets |
-| `test/css.browser.test.ts` | the cascade against Chromium's computed styles on email-like documents, at both widths |
+| `test/css.browser.test.ts` | the cascade against the browser's computed styles on email-like documents, at both widths; what Firefox and WebKit read differently is listed there, each with its reason |
 | `test/parse.test.ts` | mail.parse: what is kept, links, ids, images, options, the cache, the corpus's invariants, 35 attacks, emails that name what every object has (`<constructor>`) |
 | `test/plain.test.ts`, `test/tree.test.ts` | mail.plain and autolinks, mail.text and mail.links |
 | `test/link.test.ts` | mail.checkLink: each flag, the newsletter texts that must not raise one, invisible characters, bounded time; mail.links' check from the text the reader sees; mail.fileRisk and the attachments' `risk`; both fold |
@@ -161,10 +166,12 @@ npm test                  # vitest: 868 tests, Chromium included
 | `test/mime-crypto-hardening.test.ts` | the crypto layer's hardening: cleartext blocks read differently, one-pass signatures under the blocking rule, withdrawn steps, digests per call, `reply` |
 | `test/mime-corpus.test.ts` | the corpus loads and is well-formed; the generators are deterministic |
 | `test/mime-app.test.ts` | `fixtures/mime.html` built as an app builds it: the message folded at build time; with the package lazy, the reader a chunk of its own and `mail.bytes` without it |
-| `test/view.browser.test.ts` | `<mail-body>`'s script rendering against its templates in Chromium (the same DOM for the corpus and a hostile tree), and its colour schemes: dark styles applied where the root is shown dark, built again when the system's scheme changes |
-| `test/links.browser.test.ts` | the `mail-link` event in both renderings in Chromium: clicks, modified clicks, Enter and middle clicks reported from the tree, cancelled links not opened, none for in-email links, image fills' links and link fills; titles |
-| `test/fit.browser.test.ts` | `fit` in Chromium under the strict policy: a phone layout held wide zoomed to its space in both scripted renderings, in `.mail-scroll` and inside padding, fixed or scaled by `--mail-zoom`; again when the space or the body changes, off again, never above its own size |
-| `test/browser.test.ts` | Chromium under `script-src 'self'; style-src 'self'; require-trusted-types-for 'script'`: no violation, the styles applied; the CSP a folded email needs; render time and size |
+| `test/view.browser.test.ts` | `<mail-body>`'s script rendering against its templates (the same DOM for the corpus and a hostile tree), and its colour schemes: dark styles applied where the root is shown dark, built again when the system's scheme changes |
+| `test/links.browser.test.ts` | the `mail-link` event in both renderings: clicks, modified clicks, Enter and middle clicks reported from the tree, cancelled links not opened, none for in-email links, image fills' links and link fills; titles |
+| `test/fit.browser.test.ts` | `fit` under the strict policy: a phone layout held wide zoomed to its space in both scripted renderings, in `.mail-scroll` and inside padding, fixed or scaled by `--mail-zoom`; again when the space or the body changes, off again, never above its own size |
+| `test/early.browser.test.ts` | an email parsed by the server (`compute`) and drawn by `<mail-view>`'s early renderer: in the first frame, before the page's module, in the page's scheme and at `fit`'s zoom; kept by the script, its links reported |
+| `test/dialog.browser.test.ts` | `<mail-body>` in a `<dialog>`: each opening shows its own email |
+| `test/browser.test.ts` | a browser under `script-src 'self'; style-src 'self'; require-trusted-types-for 'script'`: no violation, the styles applied; the CSP a folded email needs; render time and size |
 
 ### The MIME corpus
 
