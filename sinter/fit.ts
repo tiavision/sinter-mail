@@ -24,6 +24,13 @@ export class Fit {
 
   constructor(root: HTMLElement) {
     this.#root = root;
+    // the early renderer may have fitted the email already (mail-view.early.ts)
+    this.#zoom = parseFloat(this.#box()?.style.getPropertyValue('zoom') ?? '') || 1;
+  }
+
+  /** the email measured and fitted once, without watching its size: for the first paint */
+  once(): void {
+    this.#measure();
   }
 
   /** fitting on or off: on, the email is measured now and whenever its size or its box's changes; off, its own size */
@@ -51,7 +58,10 @@ export class Fit {
 
   /** the zoom that fits the email shown now, set: after the renderer changed what is in the box */
   measure(): void {
-    if (!this.#observer) return;
+    if (this.#observer) this.#measure();
+  }
+
+  #measure(): void {
     const box = this.#box();
     if (!box) return;
     // the email's own width, beside the padding for its own size: without a zoom

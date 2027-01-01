@@ -43,7 +43,7 @@ tree, and generated components render each element, with every attribute and sty
 npm install @tiavision/sinter-mail
 ```
 
-Needs sinter 0.22.0 or later.
+Needs sinter 0.27.1 or later.
 
 ```js
 // vite.config.js
@@ -148,6 +148,10 @@ has compiled the parser: `<mail-warm></mail-warm>` on the page runs the parser o
 idle. A 185 kB newsletter is then painted 32 ms after its last byte instead of 68, where DOMPurify and a sandboxed
 iframe take 106 ms ([the measurements](docs/mail.md#the-first-email-mail-warm)).
 
+**An email in the first paint**: with the package in `lazy`, `sinter({ embed: true, compute: ['mail.parse'] })` and sinter's server layer,
+the server parses the email into the page, and it is drawn before the page's script runs, with no parser to download
+([the guide](docs/mail.md#in-the-first-paint)).
+
 Links and images can be restyled by filling the `link` and `image` slots of `<mail-body>`. `<mail-width>` says
 when the reader is narrow enough for the email's phone layout, so a newsletter is not a 600px page scrolled
 sideways on a phone, and `fit: true` draws what is still too wide smaller to fit, as phone mail apps do
@@ -164,7 +168,7 @@ what they count on, and a light canvas in dark mode to an email written for a wh
 ## Limits
 
 Only the email's own styles apply (no `:hover`, animation or web fonts), `@media` is decided once at parse
-time (but for the colour scheme: colours set by `prefers-color-scheme: dark` rules follow the page's), the library is tested in Chromium so far, and `mail.mime` reads OpenPGP but not yet S/MIME. [The guide](docs/mail.md#limits) has the full list.
+time (but for the colour scheme: colours set by `prefers-color-scheme: dark` rules follow the page's), and `mail.mime` reads OpenPGP but not yet S/MIME. [The guide](docs/mail.md#limits) has the full list.
 
 ## License
 
