@@ -1,9 +1,11 @@
-// Fidelity against Chromium: each document is rendered as written in one page, and in another with every
+// Fidelity against the browser (Chromium, or the one of BROWSER): each document is rendered as written in one page, and in another with every
 // <style>, every presentational attribute and every style attribute removed and the resolved styles set
 // with style.setProperty, as <mail-body>'s components set them. Every kept property's computed value
-// must then agree on every element, but for the differences listed in ACCEPTED, each with its reason.
+// must then agree on every element, but for the differences listed in ACCEPTED and, for one engine,
+// ENGINE_ACCEPTED, each with its reason.
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { chromium, type Browser } from 'playwright';
+import { type Browser } from 'playwright';
+import { ENGINE, launch, type Engine } from './launch.js';
 import { expand, resolveStyles } from '../sinter/css/index.js';
 import { PROPERTIES } from '../sinter/tags.js';
 import type { RawElement } from '../sinter/raw.js';
@@ -43,6 +45,37 @@ const ACCEPTED: { match: RegExp; why: string }[] = [
     match: /^values p#\d+ text-indent$/,
     why: 'negative text-indent is written as 0 (the -9999px trick moves text over the app)',
   },
+];
+
+/**
+ * Differences accepted in one engine, where its own reading of legacy markup is not Chromium's, which the cascade
+ * follows. `match` is tested against the whole line, `<doc> <tag>#<index> <property>: <the email's> | <ours>`.
+ */
+const ENGINE_ACCEPTED: { engines: Engine[]; match: RegExp; why: string }[] = [
+  {
+    engines: ['firefox'], match: /^\w+ \w+#\d+ vertical-align: middle (top|bottom) \| \1$/,
+    why: "valign sets the shift alone in Firefox, over the cells' own `middle`; the cascade writes `top`, which aligns the same",
+  },
+  {
+    engines: ['firefox', 'webkit'], match: /^legacy (table|th|td)#\d+ border-\w+-style: (outset|inset) \| solid$/,
+    why: 'a table with bordercolor has solid borders in Chromium, outset and inset ones elsewhere',
+  },
+  {
+    engines: ['firefox'], match: /^legacy (tbody|tr|th|td)#\d+ border-\w+-color: rgb\(153, 153, 153\) \| rgb\(51, 51, 102\)$/,
+    why: "bordercolor reaches the table's cells in Firefox",
+  },
+  {
+    engines: ['firefox'], match: /^\w+ img#\d+ min-(width|height): auto \| 0px$/,
+    why: 'an image with width and height attributes has an aspect ratio in Firefox, where `auto` computes to itself',
+  },
+  { engines: ['firefox'], match: /^nested col#\d+ background-color: rgba\(0, 0, 0, 0\) \| rgb\(238, 255, 238\)$/, why: 'bgcolor on a <col> is not read in Firefox' },
+  { engines: ['firefox'], match: /^legacy h3#\d+ text-align: -moz-center \| center$/, why: "align=center is Firefox's -moz-center" },
+  {
+    engines: ['firefox'], match: /^legacy (table|tbody|tr|td)#\d+ (padding-\w+: 1px \| 0px|(width|height): )/,
+    why: "cellpadding that is no number is 0 in Chromium and the cells' own 1px in Firefox (the sizes follow)",
+  },
+  { engines: ['firefox'], match: /^legacy (hr#\d+ |(html|body)#\d+ height: )/, why: 'noshade, color and size draw an <hr> by borders in Firefox, by a background in Chromium (the height of the document follows)' },
+  { engines: ['webkit'], match: /^cascade td#\d+ font-weight: 400 \| 700$/, why: 'an attribute selector for align ([ALIGN=CENTER]) matches its value by case in WebKit; the HTML standard says in any case' },
 ];
 
 const DOCS: Record<string, string> = {
@@ -240,7 +273,7 @@ function resolvedInOrder(html: string, media: 'wide' | 'narrow'): (Style | null)
 }
 
 let browser: Browser;
-beforeAll(async () => { browser = await chromium.launch(); });
+beforeAll(async () => { browser = await launch(); });
 afterAll(async () => { await browser?.close(); });
 
 interface Result {
@@ -308,7 +341,7 @@ a { color: #0b57d0; text-decoration: underline #0b57d0 }
 <p class="muted">muted</p><p class="only-dark">x</p></td></tr></table></body></html>`,
 };
 
-describe('colour schemes against Chromium', () => {
+describe('colour schemes against the browser', () => {
   for (const [name, html] of Object.entries(SCHEMED)) {
     for (const scheme of ['light', 'dark'] as const) {
       test(`${name} (${scheme})`, async () => {
@@ -332,14 +365,14 @@ describe('colour schemes against Chromium', () => {
   }
 });
 
-describe('fidelity against Chromium', () => {
+describe('fidelity against the browser', () => {
   for (const [name, html] of Object.entries(DOCS)) {
     for (const media of ['wide', 'narrow'] as const) {
       test(`${name} (${media})`, async () => {
         const styles = resolvedInOrder(html, media);
         const original = await computed(html, media, null);
         const rendered = await computed(html, media, styles);
-        // every value written is one Chromium accepts
+        // every value written is one the browser accepts
         expect(rendered.rejected).toEqual([]);
         const differences: string[] = [];
         original.tags.forEach((tag, i) => {
@@ -349,9 +382,10 @@ describe('fidelity against Chromium', () => {
           PROPERTIES.forEach((p, k) => {
             if (a[k] === b[k]) return;
             const key = `${name} ${tag}#${i} ${p}`;
-            const ok = ACCEPTED.find((x) => x.match.test(key));
+            const line = `${key}: ${a[k]} | ${b[k]}`;
+            const ok = ACCEPTED.find((x) => x.match.test(key)) ?? ENGINE_ACCEPTED.find((x) => x.engines.includes(ENGINE) && x.match.test(line));
             if (ok) used.add(ok.why);
-            else differences.push(`${key}: ${a[k]} | ${b[k]}`);
+            else differences.push(line);
           });
         });
         expect(differences).toEqual([]);
@@ -359,14 +393,14 @@ describe('fidelity against Chromium', () => {
     }
   }
   test('every accepted difference is still one', () => {
-    expect(ACCEPTED.map((a) => a.why).filter((w) => !used.has(w))).toEqual([]);
+    expect([...ACCEPTED, ...ENGINE_ACCEPTED.filter((a) => a.engines.includes(ENGINE))].map((a) => a.why).filter((w) => !used.has(w))).toEqual([]);
   });
 });
 
 // The `background` shorthand's grammar against Chromium: a value is valid for one exactly where it is for the other
 // (an invalid one leaves the colour alone; a valid one sets it), and what the cascade keeps (the colour, the image
 // layers' positions and sizes in their normal form) computes to what the value computes to.
-describe('background values against Chromium', () => {
+describe('background values against the browser', () => {
   const VALUES = [
     '#fff url(x.png) no-repeat center / cover', 'url(x.png)', 'red, url(x.png)', 'linear-gradient(#202124, #202124)', '#fff linear-gradient(#000, #000)',
     'linear-gradient(#000, #000), url(x.png)', '-webkit-linear-gradient(top, #000, #000) repeat scroll', 'linear-gradient(#000, #000) no-repeat bottom / 100% 1px',
@@ -379,7 +413,7 @@ describe('background values against Chromium', () => {
     'transparent url(x)', 'url(x) 0 0/100% 100%', 'blurple', 'url(x) left 10px top 5px', 'url(x) right 5% bottom 5px',
   ];
   let browser: Browser;
-  beforeAll(async () => { browser = await chromium.launch(); });
+  beforeAll(async () => { browser = await launch(); });
   afterAll(async () => { await browser?.close(); });
   test('valid where Chromium accepts it, and the same colour, positions and sizes', async () => {
     const p = await browser.newPage();

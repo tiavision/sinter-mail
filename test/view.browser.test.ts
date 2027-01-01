@@ -7,7 +7,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { build } from 'vite';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { chromium, type Browser } from 'playwright';
+import { type Browser } from 'playwright';
+import { launch } from './launch.js';
 import sinter from '@tiaforge-ui/sinter/vite';
 import { parse } from '../sinter/parse.js';
 import { renderedLinks } from '../sinter/activate.js';
@@ -30,7 +31,7 @@ beforeAll(async () => {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
-  browser = await chromium.launch();
+  browser = await launch();
 });
 afterAll(async () => { await browser?.close(); server?.close(); a.remove(); });
 

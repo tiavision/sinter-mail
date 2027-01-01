@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { chromium, type Browser, type Page } from 'playwright';
+import { type Browser, type Page } from 'playwright';
+import { launch } from './launch.js';
 import sinter from '@tiaforge-ui/sinter/vite';
 import type { Body } from '../sinter/sinter.types.js';
 import { app, elements, newsletter, page, PKG } from './app.js';
@@ -100,7 +101,7 @@ beforeAll(async () => {
     await build({ root: apps[name].root, logLevel: 'silent', plugins: [sinter({ libraries: ['@tiavision/sinter-mail'] }) as never], build: { outDir: dist(name), emptyOutDir: true } });
   }
   await build({ root: apps.static.root, logLevel: 'silent', plugins: [sinter({ libraries: ['@tiavision/sinter-mail'], static: ['index.html'] }) as never], build: { outDir: dist('static'), emptyOutDir: true } });
-  browser = await chromium.launch();
+  browser = await launch();
 });
 afterAll(async () => {
   await browser?.close();
@@ -169,7 +170,7 @@ test('an email folded at build time: style-src \'self\' blocks its inline styles
   await allowed.page.waitForFunction(() => !!document.querySelector('#message .mail-signature'));
   expect(await styled(allowed.page)).toEqual(STYLED);
   expect(await allowed.violations()).toEqual([]);
-  expect([...blocked.errors.filter((e) => !/Content Security Policy/.test(e)), ...allowed.errors]).toEqual([]);
+  expect([...blocked.errors.filter((e) => !/Content[- ]Security[- ]Policy/.test(e)), ...allowed.errors]).toEqual([]);
 });
 
 test(`measured: a newsletter of ${BIG_COUNT} elements from the API, and the page's JavaScript with and without the components`, async () => {
