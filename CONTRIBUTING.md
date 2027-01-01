@@ -137,7 +137,7 @@ docs/                     the guide and the proposals
 npm ci
 npx sinter check          # the fixture pages: compiled, type-checked, the library's rules
 npm run typecheck
-npm test                  # vitest: TOTAL tests, Chromium included
+npm test                  # vitest: 874 tests, Chromium included
 BROWSER=firefox npm run test:browser   # the browser tests in another engine: firefox or webkit
 ```
 
